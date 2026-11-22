@@ -24,10 +24,9 @@ pub struct DownloadRecord {
 
 impl DownloadLog {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = frihart_core::read_private(path)? else {
             return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(path)?;
+        };
         serde_json::from_str(&text).map_err(|e| FrihartError::profile(e.to_string()))
     }
 
@@ -158,7 +157,7 @@ pub fn save_download(
         .map(|(_, v)| v.as_str());
     let name = filename_for(url, disp);
     let dest = unique_dest(dir, &name);
-    write_file_0600(&dest, body)?;
+    frihart_core::write_private_file(&dest, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -173,32 +172,6 @@ pub fn save_download(
         dest,
         bytes: body.len() as u64,
     })
-}
-
-fn write_file_0600(path: &Path, data: &[u8]) -> Result<()> {
-    use std::fs::OpenOptions;
-    use std::io::Write;
-    #[cfg(unix)]
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
-    let tmp = path.with_extension("part");
-    {
-        let mut opts = OpenOptions::new();
-        opts.create(true).write(true).truncate(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut file = opts.open(&tmp)?;
-        file.write_all(data)?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)?;
-    #[cfg(unix)]
-    {
-        let mut perms = std::fs::metadata(path)?.permissions();
-        perms.set_mode(0o600);
-        std::fs::set_permissions(path, perms)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -243,5 +216,28 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_does_not_follow_a_part_symlink() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frihart-dl-link-{stamp}"));
+        let outside = std::env::temp_dir().join(format!("frihart-dl-out-{stamp}"));
+        std::fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("keep.bin");
+        std::fs::write(&target, b"keep").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("a.bin.part")).unwrap();
+        let url = Url::parse("https://ex.test/a.bin").unwrap();
+        let d = save_download(&dir, &url, &[], b"hello").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&d.dest).unwrap(), b"hello");
+        assert!(!d.may_execute());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

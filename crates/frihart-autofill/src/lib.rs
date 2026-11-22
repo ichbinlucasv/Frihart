@@ -39,10 +39,9 @@ pub struct Identity {
 
 impl Identity {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = frihart_core::read_private(path)? else {
             return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(path)?;
+        };
         Ok(toml::from_str(&text).unwrap_or_default())
     }
 

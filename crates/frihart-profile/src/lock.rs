@@ -1,8 +1,8 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use frihart_core::{FrihartError, Result};
+use frihart_core::{FrihartError, Result, open_no_follow, read_private};
 
 /// Best-effort pid lock. Enough to stop two chrome processes writing
 /// the same profile. Not a distributed lock.
@@ -13,21 +13,21 @@ pub struct ProfileLock {
 
 impl ProfileLock {
     pub fn acquire(path: PathBuf) -> Result<Self> {
-        if path.exists()
-            && let Ok(text) = fs::read_to_string(&path)
-            && let Ok(pid) = text.trim().parse::<u32>()
-            && pid_is_alive(pid)
-        {
-            return Err(FrihartError::ProfileLocked { pid });
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() {
+                fs::remove_file(&path)?;
+            } else if meta.is_file()
+                && let Some(text) = read_private(&path)?
+                && let Ok(pid) = text.trim().parse::<u32>()
+                && pid_is_alive(pid)
+            {
+                return Err(FrihartError::ProfileLocked { pid });
+            }
         }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&path)?;
+        let mut file = open_no_follow(&path)?;
         write!(file, "{}", std::process::id())?;
         file.flush()?;
         Ok(Self { path, _file: file })

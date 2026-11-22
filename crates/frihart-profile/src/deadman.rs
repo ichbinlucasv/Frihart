@@ -13,10 +13,9 @@
 //! delays it.
 
 use std::fs;
-use std::io::Read;
 use std::path::Path;
 
-use frihart_core::{Result, write_private_str};
+use frihart_core::{Result, read_private_limited, write_private_str};
 
 pub(crate) const DEADMAN_FILE: &str = "deadman";
 const MAGIC: &str = "FHDM1";
@@ -72,18 +71,8 @@ fn decode(raw: &[u8]) -> Option<DeadmanConfig> {
 /// Reads the file only if it is a regular file of sane size. A symlink in its
 /// place is not followed.
 fn read_file(root: &Path) -> Option<Vec<u8>> {
-    let path = root.join(DEADMAN_FILE);
-    let meta = fs::symlink_metadata(&path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
-        return None;
-    }
-    let mut raw = Vec::new();
-    fs::File::open(&path)
-        .ok()?
-        .take(MAX_FILE_BYTES)
-        .read_to_end(&mut raw)
-        .ok()?;
-    Some(raw)
+    let text = read_private_limited(&root.join(DEADMAN_FILE), MAX_FILE_BYTES).ok()??;
+    Some(text.into_bytes())
 }
 
 /// Current setting, or `None` if unset or unreadable.

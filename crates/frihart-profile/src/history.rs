@@ -1,11 +1,9 @@
-use std::fs;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use frihart_core::{Result, write_private_str};
+use frihart_core::{Result, read_private, write_private_str};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
@@ -21,18 +19,15 @@ pub struct HistoryStore {
 
 impl HistoryStore {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = read_private(path)? else {
             return Ok(Self::default());
-        }
-        let file = fs::File::open(path)?;
-        let reader = BufReader::new(file);
+        };
         let mut entries = Vec::new();
-        for line in reader.lines() {
-            let line = line?;
+        for line in text.lines() {
             if line.trim().is_empty() {
                 continue;
             }
-            if let Ok(entry) = serde_json::from_str::<HistoryEntry>(&line) {
+            if let Ok(entry) = serde_json::from_str::<HistoryEntry>(line) {
                 entries.push(entry);
             }
         }

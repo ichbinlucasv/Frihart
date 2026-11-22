@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use frihart_core::{FrihartError, Result, write_private_str};
+use frihart_core::{FrihartError, Result, read_private, write_private_str};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -45,12 +45,11 @@ impl BookmarkStore {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = read_private(path)? else {
             let store = Self::defaults();
             store.save(path)?;
             return Ok(store);
-        }
-        let text = fs::read_to_string(path)?;
+        };
         toml::from_str(&text).map_err(|e| FrihartError::profile(e.to_string()))
     }
 

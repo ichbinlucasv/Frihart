@@ -150,7 +150,10 @@ impl Profile {
         if self.ephemeral {
             return String::new();
         }
-        std::fs::read_to_string(self.root.join("user.css")).unwrap_or_default()
+        frihart_core::read_private(&self.root.join("user.css"))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     pub fn name(&self) -> &str {
@@ -257,7 +260,7 @@ impl Profile {
         }
         self.history.save(&self.root.join("history.jsonl"))?;
         let cookies = self.root.join("cookies.json");
-        if cookies.exists() {
+        if std::fs::symlink_metadata(&cookies).is_ok() {
             write_private_str(&cookies, "[]")?;
         }
         Ok(())
@@ -332,8 +335,10 @@ fn shred_files(root: &Path) {
     // Leftovers from an interrupted atomic save.
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
-            if entry.path().extension().is_some_and(|e| e == "tmp") {
-                let _ = shred_file(&entry.path());
+            let path = entry.path();
+            let ext = path.extension().and_then(|e| e.to_str());
+            if ext == Some("tmp") || ext == Some("part") {
+                let _ = shred_file(&path);
             }
         }
     }
@@ -475,10 +480,12 @@ mod tests {
             let mut p = Profile::open_dir(&root).unwrap();
             fs::write(root.join("autofill.toml"), "name = \"x\"").unwrap();
             fs::write(root.join("history.jsonl.tmp"), "x").unwrap();
+            fs::write(root.join("cookies.json.part"), "x").unwrap();
             fs::write(root.join("cookies.json"), "[{}]").unwrap();
             p.shred().unwrap();
             assert!(!root.join("autofill.toml").exists());
             assert!(!root.join("history.jsonl.tmp").exists());
+            assert!(!root.join("cookies.json.part").exists());
             assert!(!root.join("cookies.json").exists());
             assert!(root.join("prefs.toml").exists(), "profile is usable again");
         }

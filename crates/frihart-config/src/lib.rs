@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use frihart_core::{FROZEN_USER_AGENT, FrihartError, Result, write_private_str};
+use frihart_core::{FROZEN_USER_AGENT, FrihartError, Result, read_private, write_private_str};
 
 /// How much of a referrer Frihart is willing to send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -482,10 +482,9 @@ impl Prefs {
     /// Load from TOML. Missing fields take defaults. A missing file is
     /// not an error — the caller gets `Prefs::default()`.
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = read_private(path)? else {
             return Ok(Self::default());
-        }
-        let text = fs::read_to_string(path)?;
+        };
         Self::from_toml(&text)
     }
 

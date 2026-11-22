@@ -3,7 +3,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use frihart_core::{CircuitKind, ContainerId, Result, write_private_str};
+use frihart_core::{CircuitKind, ContainerId, Result, read_private, write_private_str};
 use frihart_privacy::{Policy, ResourceKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,10 +33,9 @@ pub struct CookieJar {
 
 impl CookieJar {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = read_private(path)? else {
             return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(path)?;
+        };
         let cookies = serde_json::from_str(&text).unwrap_or_default();
         Ok(Self { cookies })
     }

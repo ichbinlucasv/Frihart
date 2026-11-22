@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use frihart_core::{FrihartError, Result, write_private_str};
+use frihart_core::{FrihartError, Result, read_private, write_private_str};
 
 use crate::compat::{self, ApiSupport};
 use crate::manifest::Manifest;
@@ -60,10 +60,9 @@ pub struct AddonStore {
 
 impl AddonStore {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
+        let Some(text) = read_private(path)? else {
             return Ok(Self::default());
-        }
-        let text = fs::read_to_string(path)?;
+        };
         toml::from_str(&text).map_err(|e| FrihartError::profile(e.to_string()))
     }
 

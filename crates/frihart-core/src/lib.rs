@@ -15,8 +15,8 @@ pub use error::{FrihartError, Result};
 pub use ids::{CircuitKind, ContainerId, DocumentId, IsolationKey, TabId, WindowId};
 pub use license::{licensed_locally, linux_is_free, list_price_eur, price_label};
 pub use opsec::{
-    ensure_private_dir, safe_host, sanitize_error, shred_file, shred_tree, write_private,
-    write_private_str,
+    ensure_private_dir, open_no_follow, read_private, read_private_limited, safe_host,
+    sanitize_error, shred_file, shred_tree, write_private, write_private_file, write_private_str,
 };
 pub use urls::{
     HiddenNet, UrlKind, about_page, classify_url, display_url, hidden_net, hidden_net_host,
