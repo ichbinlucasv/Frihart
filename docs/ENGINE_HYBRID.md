@@ -280,6 +280,14 @@ the build directory). It is a Servo lockfile dependency (`mozjs_sys`,
 `freetype-sys`, `fontsan`), not compiled into the default build.
 `cargo audit` is back to unmaintained warnings only.
 
+*2026-11-22:* lockfile only. `zip` 9.0.4 → 9.8.1 (RUSTSEC-2026-0548) and
+`libz-sys` 1.1.31 → 1.1.33 (RUSTSEC-2026-0544, still a Servo lockfile
+dependency, not the default build). `libsqlite3-sys` 0.36.0
+(RUSTSEC-2026-0459) stays: Servo 0.7.0 pins `rusqlite ^0.38`, which
+cannot take 0.39. It is ignored in `.cargo/audit.toml` until Servo
+moves, and it is not linked unless the `servo` feature is on. See
+`SECURITY.md`.
+
 ## M2 step (2026-10-15): Compat mode in chrome
 
 `Tab` carries `TabMode::{Reader, Compat}`. `prepare_frame` calls

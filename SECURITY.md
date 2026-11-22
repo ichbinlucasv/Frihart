@@ -28,6 +28,8 @@ threats are:
 | Malicious profile files | Strict parsers, no `unwrap` on disk data, lockfile, 0600 |
 | Hostile HTML | Rust parser, no panic on junk, subset only |
 | Cookie scope | `Domain` must be this host or a dotted parent, checked again on send; no `Domain` stays host-only; `Path` is a segment prefix |
+| Cache leak | In-memory HTTP cache, keyed by circuit + container + first party + URL. No disk. Personalized responses (`Cookie`, `Authorization`, `Set-Cookie`) are not stored. Tor, I2P, and clearnet do not share entries |
+| Symlink swap | Profile and download writes use `O_NOFOLLOW`. A symlink is unlinked, not followed. Reads of profile files refuse a symlink |
 | DNS rebinding | Quad9 answers that are not public addresses are refused. A DoH failure with system fallback on is held to the same filter. `doh_mode = system` is the opt-in OS resolver and may return LAN addresses |
 | User-assisted code exec | Downloads `0600`, never executed; no extension runtime |
 | Tor leak | SOCKS only. Empty/dead SOCKS refuses. No clearnet fallback |
@@ -55,16 +57,31 @@ threats are:
 
 ## Known advisories
 
-`cargo audit` (2026-11-15) reports one vulnerability that this tree cannot
-patch yet: `libsqlite3-sys` 0.36.0 (RUSTSEC-2026-0459). It arrives through
-Servo 0.7.0, which requires `rusqlite ^0.38`. That major does not allow
-`libsqlite3-sys` 0.39. The default build leaves the `servo` feature off,
-so the library is not linked until Compat is compiled. The fix waits on
-a Servo release.
+Profile and download files are written to a sibling `name.part` and
+renamed into place. The part file is opened with `O_NOFOLLOW`. If that
+name is already a symlink, the link is removed and a new regular file
+is created. `chmod` uses the file descriptor from an `O_NOFOLLOW` open,
+so it cannot follow a link that appeared at the destination. A profile
+*directory* that the user replaced with a symlink is not chmodded.
 
-Unmaintained-crate warnings (bincode, paste, rustybuzz, ttf-parser, the
-`unic-*` crates) have no fixed upgrade. `rustix` 1.1.6 clears
-RUSTSEC-2026-0486.
+`cargo audit` (2026-11-22) is clean of vulnerabilities in the default
+build. Two lockfile advisories were cleared the same day: `zip` 9.0.4 →
+9.8.1 (RUSTSEC-2026-0548, `ZipStreamReader` trusted the local header
+name; Frihart uses `ZipArchive` and never calls `extract`) and
+`libz-sys` 1.1.31 → 1.1.33 (RUSTSEC-2026-0544). `libz-sys` is a Servo
+lockfile dependency (`mozjs_sys`, `freetype-sys`, `fontsan`) and is not
+compiled into the default build.
+
+One advisory remains and is listed in `.cargo/audit.toml` so the command
+exits clean: `libsqlite3-sys` 0.36.0 (RUSTSEC-2026-0459). It arrives
+through Servo 0.7.0, which requires `rusqlite ^0.38`. That major does
+not allow `libsqlite3-sys` 0.39. The default build leaves the `servo`
+feature off, so the library is not linked until Compat is compiled. The
+ignore comes off when a Servo release allows the upgrade.
+
+Unmaintained-crate warnings (bincode, chrono, paste, rustybuzz,
+ttf-parser, the `unic-*` crates) have no fixed upgrade. `rustix` 1.1.6
+clears RUSTSEC-2026-0486.
 
 ## Update policy
 

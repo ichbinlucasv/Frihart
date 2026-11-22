@@ -1,0 +1,11 @@
+# cargo audit ignores. Each entry is a vulnerability this tree cannot
+# patch yet. The reason lives in SECURITY.md. Delete an id the day the
+# upgrade lands.
+
+[advisories]
+ignore = [
+    # Servo 0.7.0 pins rusqlite 0.38, which pins libsqlite3-sys 0.36.0.
+    # The fix is libsqlite3-sys >= 0.39.0. The `servo` feature is off by
+    # default, so this library is not linked into the default build.
+    "RUSTSEC-2026-0459",
+]
