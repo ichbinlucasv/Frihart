@@ -223,14 +223,17 @@ request leaves the machine.
 Talks to the network and to `frihart-privacy`. Never to chrome widgets.
 
 Phase 1: types and a client trait.
-Phase 2: rustls + HTTP/1.1, then HTTP/2. Clearnet DNS is Quad9
-DNS-over-HTTPS (`https://dns.quad9.net/dns-query`), pinned to Quad9's
-published addresses. The system resolver is opt-in
+Phase 2: rustls + HTTP/1.1. HTTP/2 is not implemented yet. Clearnet
+DNS is Quad9 DNS-over-HTTPS (`https://dns.quad9.net/dns-query`), pinned
+to Quad9's published addresses. The system resolver is opt-in
 (`network.doh_mode = system` or `network.dns_system_fallback`).
 Tor and I2P tabs do not use local DNS.
 
-Cookie jar, cache, and HSTS store live here and ask privacy before every
-read or write.
+The cookie jar is on disk (`0600`) and partitioned. The HTTP cache
+(`HttpCache`) is in memory only: circuit + container + first-party host
++ URL. It is dropped on wipe, shred, and profile switch. Servo's Compat
+cache is separate and is still cleared every render. HSTS is not
+implemented.
 
 ### `frihart-platform`
 

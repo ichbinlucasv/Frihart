@@ -1,7 +1,7 @@
 use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use frihart_blocker::FilterEngine;
 use frihart_config::ClearnetDns;
@@ -13,6 +13,7 @@ use frihart_privacy::{Policy, ResourceKind};
 use crate::cookie::CookieJar;
 use crate::dns::{LiveExchange, PlanResolver, SharedClearnetDns};
 use crate::headers::apply_identity_headers;
+use crate::http_cache::{CachePartition, HttpCache};
 use crate::{HttpClient, Request, Response};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +95,9 @@ pub enum FetchMode {
 pub struct RustlsClient {
     plan: SharedClearnetDns,
     agent: ureq::Agent,
+    /// In memory only. Shared by clones of this client. Wiped with the
+    /// session; never written next to the profile.
+    cache: Arc<Mutex<HttpCache>>,
 }
 
 impl Default for RustlsClient {
@@ -123,7 +127,11 @@ impl RustlsClient {
             .user_agent("Frihart")
             .resolver(resolver)
             .build();
-        Self { plan, agent }
+        Self {
+            plan,
+            agent,
+            cache: Arc::new(Mutex::new(HttpCache::new())),
+        }
     }
 
     pub fn plan(&self) -> ClearnetDns {
@@ -133,6 +141,36 @@ impl RustlsClient {
     /// Settings changed. Later clearnet lookups use `plan`.
     pub fn set_plan(&self, plan: ClearnetDns) {
         self.plan.set(plan);
+    }
+
+    /// Drop every cached response. Wipe, shred, and a profile switch
+    /// call this so the next profile cannot replay the previous one.
+    pub fn clear_cache(&self) {
+        self.cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clear();
+    }
+
+    pub fn cache_len(&self) -> usize {
+        self.cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .len()
+    }
+
+    fn cached(&self, partition: &CachePartition, request: &Request) -> Option<Response> {
+        self.cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .lookup(partition, request, SystemTime::now())
+    }
+
+    fn remember(&self, partition: &CachePartition, request: &Request, response: &Response) {
+        self.cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .store(partition, request, response, SystemTime::now());
     }
 }
 
@@ -266,6 +304,11 @@ impl HttpClient for RustlsClient {
             request.url.clone()
         };
         let first_party = current.host_str().unwrap_or("").to_ascii_lowercase();
+        let partition = CachePartition {
+            circuit,
+            container,
+            first_party: first_party.clone(),
+        };
 
         for _ in 0..=MAX_REDIRECTS {
             if policy.strip_tracking() {
@@ -293,6 +336,9 @@ impl HttpClient for RustlsClient {
                 jar.header_for(&current, &first_party, container, circuit, policy, false)
             {
                 request.headers.push(("Cookie".into(), cookie));
+            }
+            if let Some(hit) = self.cached(&partition, &request) {
+                return Ok(hit);
             }
 
             let mut ureq_req = agent_ref.request(request.method.as_str(), current.as_str());
@@ -361,12 +407,14 @@ impl HttpClient for RustlsClient {
                 body.truncate(MAX_BODY);
             }
 
-            return Ok(Response {
+            let response = Response {
                 status,
                 headers,
                 body,
                 final_url: current,
-            });
+            };
+            self.remember(&partition, &request, &response);
+            return Ok(response);
         }
 
         Err(FrihartError::network("redirect"))
@@ -618,6 +666,7 @@ mod tests {
             .unwrap_err();
         assert!(direct.to_string().contains("wrong net"));
         assert!(direct.to_string().contains("onion"));
+        assert_eq!(client.cache_len(), 0, "a refused onion is not cached");
         let i2p_tab = client
             .send(
                 onion,

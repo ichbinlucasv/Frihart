@@ -20,6 +20,10 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
 ## Disk
 
 - Profile files `0600`, directories `0700`.
+- A symlink is not a profile file. Reads refuse it. Writes replace the
+  link and do not follow it, including the `.part` file used for an
+  atomic replace. A profile directory that is itself a symlink is not
+  chmodded, so relocating the directory does not change the target's mode.
 - No world-readable cookies or history.
 - Wipe = this session like new; bookmarks stay.
 - Reset = prefs default; bookmarks stay.
@@ -42,6 +46,10 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
 - rustls only. No system CA surprises as the product default.
 - Frozen User-Agent. No Client Hints.
 - No `Referer` path. No DNT bit. GPC may be sent.
+- HTTP responses are cached in memory only, partitioned by circuit,
+  container, and first-party host. The cache is not a file. A Tor tab
+  cannot read a clearnet entry. `Cookie`, `Authorization`, and
+  `Set-Cookie` are not stored. Wipe, shred, and a profile switch drop it.
 - First-party cookies, partitioned by isolation key (scheme + host +
   container + circuit). Tor and I2P never share the clearnet jar.
   A `Domain` attribute that is not this host, or a single label such as

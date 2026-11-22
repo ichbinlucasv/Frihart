@@ -33,7 +33,8 @@ Repos:
 | B / Phase 1 | Black/yellow shell, containers, blocker, wipe/shred, profiles, bookmarks |
 | C / Phase 2 | rustls, partitioned cookies, HTTPS-only, Tor SOCKS fail-closed, downloads 0600 never exec |
 
-Leftovers that did **not** block close: multi-window, HTTP/2, partitioned HTTP cache.
+Leftovers that did **not** block close: multi-window, HTTP/2. The
+partitioned HTTP cache is in (`HttpCache`, memory only, 2026-11-22).
 
 ## Open
 
@@ -140,7 +141,11 @@ X25519), RFC 5869 HTML (HKDF), openbsd.org, openssh.com
 
 ## Next session — start here
 
-**Own engine: one more static document.** Structural pseudo-classes are in
+**Own engine: one more static document.** The partitioned HTTP cache is
+in: memory only, keyed by circuit + container + first party + URL, no
+`Cookie` / `Set-Cookie` / `Authorization`, cleared on wipe and profile
+switch. HTTP/2 and an in-memory DNS cache are still open. Structural
+pseudo-classes are in
 (`:first-child`, `:last-child`, `:only-child`, `:nth-child(An+B)` and the
 `*-of-type` / `nth-last-*` forms, plus `:not` of one simple selector).
 `:hover`, `:focus`, `:active`, `:empty`, `:is` and `:where` stay out.

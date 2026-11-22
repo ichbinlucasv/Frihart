@@ -867,6 +867,7 @@ impl Browser {
     pub fn wipe(&mut self) {
         self.jar.clear();
         self.compat_jars.clear();
+        self.client.clear_cache();
         let _ = self.profile.wipe_session();
         self.persist_jar();
         self.workers.drop_all();
@@ -877,6 +878,7 @@ impl Browser {
     pub fn reset_profile(&mut self) {
         self.jar.clear();
         self.compat_jars.clear();
+        self.client.clear_cache();
         let _ = self.profile.reset_like_new();
         self.blocker = FilterEngine::new(self.profile.prefs().privacy.blocker);
         self.persist_jar();
@@ -887,6 +889,7 @@ impl Browser {
     pub fn shred(&mut self) {
         self.jar.clear();
         self.compat_jars.clear();
+        self.client.clear_cache();
         let _ = self.profile.shred();
         self.workers.drop_all();
         self.reset_tabs();
@@ -927,6 +930,7 @@ impl Browser {
         };
         self.profile = profile;
         self.jar = jar;
+        self.client.clear_cache();
         self.blocker = FilterEngine::new(enabled);
         self.identity =
             Identity::load(&self.profile.root().join("autofill.toml")).unwrap_or_default();

@@ -81,7 +81,7 @@ Frihart claims at that time. Desktop Linux is free; non-Linux builds
 | **B-JS Boa light JS** | frihart-js + boa | **Open** | Opt-in per-site Boa on the *own* engine |
 | **J Own JS engine** | frihart-js | **Open** (10-year) | 100% Rust JS engine; gradually replaces Boa, then Servo |
 
-**Closed today:** A, B, C (crate phases 0–2). Leftovers (multi-window, HTTP/2) do not block close.
+**Closed today:** A, B, C (crate phases 0–2). Leftovers (multi-window, HTTP/2) do not block close. The partitioned HTTP cache landed on 2026-11-22; it did not reopen Phase 2.
 
 Next session: **D + E**. Standing OPSEC: [docs/opsec.md](docs/opsec.md).
 Handoff: [docs/HANDOFF.md](docs/HANDOFF.md).
@@ -172,7 +172,7 @@ bookmarks here. You are not waiting on an engine to have a browser.
 
 ## Phase 2 — Sovereign network stack
 
-**Status: closed.** HTTP/2 and a partitioned cache are leftovers.
+**Status: closed.** HTTP/2 is the leftover. The HTTP cache is in memory and partitioned by circuit, container, and first party (2026-11-22).
 **When:** months 3–6
 **Goal:** Frihart can talk to the network the way a privacy browser must,
 before it can paint a page.
@@ -183,7 +183,7 @@ before it can paint a page.
 - HTTP/1.1 client, then HTTP/2
 - Redirect handling, size limits, timeouts
 - Cookie jar: first-party, partitioned, `HttpOnly` / `Secure` / `SameSite`
-- Cache with explicit keys that include the isolation partition
+- Cache with explicit keys that include the isolation partition. Done 2026-11-22: `frihart_net::HttpCache` is in memory only (nothing on disk). The key is circuit + container + first-party host + the canonical URL + the representation headers Frihart sends. A response is stored only for a GET `200` with `max-age` or `Expires` (capped at one day). `Cookie`, `Authorization`, `Set-Cookie`, `no-store`, `no-cache`, and any `Vary` are not stored. There is no heuristic freshness. Cleartext clearnet is not stored. `.onion` is stored only on a Tor tab and `.i2p` only on an I2P tab. Private and loopback hosts are not stored. Wipe, shred, and a profile switch drop the cache. Servo's own cache is a different store and is still wiped every Compat render.
 - HTTPS-only upgrade and a visible exception UI
 - Downloads to a user-chosen directory, no execute-on-download
 - Referrer policy implementation matching prefs
@@ -612,6 +612,7 @@ A sustainable rhythm for a long project:
 - [x] Bookmarks / history as about: pages
 - [x] rustls fetch + view-source (Phase 2)
 - [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send, so a jar on disk cannot widen `Domain=com` (2026-11-15)
+- [x] Partitioned in-memory HTTP cache (circuit + container + first party + URL). No disk. No `Cookie` / `Authorization` / `Set-Cookie` / `no-store`. Tor, I2P, and clearnet do not share entries. Cleared on wipe, shred, and profile switch (2026-11-22)
 - [x] Tor tabs refuse clearnet (no silent fallback)
 - [x] I2P tabs refuse clearnet (system i2pd/I2P, SOCKS 4447)
 - [x] Clearnet DNS defaults to Quad9 DoH (`https://dns.quad9.net/dns-query`); system resolver is opt-in (`network.doh_mode = system` or `network.dns_system_fallback`). Tor and I2P tabs still use no local DNS. `.onion` / `.i2p` never reach the clearnet resolver. A private or link-local DoH answer is refused, and the same filter applies when DoH fails and system fallback is on (2026-11-15). `doh_mode = system` can still return a LAN address. Still open: an in-memory DNS cache, DNS-over-TLS as a second transport, and a decision on whether Tails and Whonix clearnet tabs should force the system resolver so they stay inside Tor. A custom DoH URL is `network.doh_mode = custom` in prefs.toml (no text field in the chrome yet).

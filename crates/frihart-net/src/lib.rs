@@ -12,6 +12,7 @@ mod cookie;
 mod dns;
 mod download;
 mod headers;
+mod http_cache;
 pub mod tor_control;
 
 pub use addr::{HostClass, classify_host, classify_ip, is_sensitive, private_redirect};
@@ -24,6 +25,7 @@ pub use cookie::{CookieJar, SiteCookieJars, StoredCookie};
 pub use dns::SharedClearnetDns;
 pub use download::{DownloadLog, DownloadRecord, filename_for, save_download, should_save};
 pub use headers::apply_identity_headers;
+pub use http_cache::{CachePartition, HttpCache};
 
 use std::path::PathBuf;
 
