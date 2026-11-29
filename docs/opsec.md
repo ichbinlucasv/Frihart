@@ -41,7 +41,11 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
   opt-in. A DoH answer that is not a public address is refused. If DoH
   fails and `network.dns_system_fallback` is on, the OS answer is held
   to that same filter. `doh_mode = system` is the explicit OS resolver
-  and can still return a LAN address.
+  and can still return a LAN address. Successful DoH answers are cached
+  in memory only, for the smallest TTL and at most five minutes. A TTL
+  of zero is not cached. System-resolver answers are not cached. Wipe,
+  shred, a profile switch, and a DNS plan change drop the cache. Tor
+  and I2P never read it.
 - Zero connections on startup.
 - rustls only. No system CA surprises as the product default.
 - Frozen User-Agent. No Client Hints.
@@ -71,13 +75,18 @@ Target (Phase 6 / campaign E):
 - Network process has no DOM.
 - Linux sandbox on **content children**: `no_new_privs` + landlock
   (read `/usr` `/lib` `/bin` `/etc`) + **seccomp-bpf** deny-list
-  (`socket`, `connect`, `clone`, `exec`, `ptrace`, `mount` → EPERM) +
+  (`socket`, `connect`, `io_uring`, `clone`, `exec`, `ptrace`, `mount`
+  → EPERM) +
   **rlimits** (256M address space, 128 fds, nproc 0, no core dump).
   Not applied in chrome. Apply only after the worker has started
-  (seccomp denies `execve`).
+  (seccomp denies `execve`). `io_uring` is denied because a ring can
+  issue `socket` and `connect` without those syscalls.
 - Audit: a landlock child cannot `open()` the profile `prefs.toml`
-  (`sandbox::tests::landlock_cannot_open_prefs_toml`).
-- A tab crash reloads that tab, not the browser.
+  (`sandbox::tests::landlock_cannot_open_prefs_toml`). A seccomp child
+  cannot `socket()` or `io_uring_setup()`.
+- If the content worker stops, the `frihart` binary does not lay that
+  page out in the browser process. The tab says the content process
+  stopped.
 
 Tails and Qubes DisposableVMs open a private (memory-only) profile
 unless `--profile` is set.

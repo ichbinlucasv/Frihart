@@ -14,10 +14,11 @@ engine.
   Apache-2.0`). No telemetry, no account, no password vault.
 - **Linux first:** Arch/CachyOS reference, then Fedora, Mint, Tails,
   Qubes. Same binary. Linux free; other OS via Supporter plan later, no license server.
-- **The engine is Frihart, in Rust** (locked). Never embed V8,
-  SpiderMonkey, JavaScriptCore, QuickJS, Gecko, Blink, WebKit, Servo,
-  or CEF. Campaign G, if it ever starts, is a small interpreter we write
-  here. It has **not** been started.
+- **Hybrid engine** (locked, 2026-10-13). Servo is the clearnet Compat
+  engine. Frihart's own Rust engine handles reader mode and Tor/I2P
+  tabs. Servo never handles Tor or I2P. Do not embed V8,
+  JavaScriptCore, QuickJS, Gecko, Blink, WebKit, or CEF beside Servo.
+  Campaign J (own JS) has not been started. Boa stays unwired.
 
 Repos:
 
@@ -64,10 +65,14 @@ Letterboxing paint exists (pref off).
 **E Isolation**  
 One long-lived `--content-worker` per `IsolationKey`. Child applies
 `no_new_privs` + landlock + seccomp-bpf + rlimits (256M / 128 fds /
-nproc 0 / no core). Chrome never applies the sandbox. Audit test:
-a landlock child **cannot** `open()` a profile `prefs.toml`. The
-isolation key and cookie jar include the circuit (direct / tor /
-i2p). Do not split a network process yet.
+nproc 0 / no core). The seccomp deny-list includes `socket`, `connect`,
+and the three `io_uring` entry points (a ring can issue those calls
+without `socket(2)`). Chrome never applies the sandbox. If the worker
+stops, the `frihart` binary does not lay that page out in the browser
+process. Audit test: a landlock child **cannot** `open()` a profile
+`prefs.toml`, and a seccomp child **cannot** `socket()` or
+`io_uring_setup()`. The isolation key and cookie jar include the
+circuit (direct / tor / i2p). Do not split a network process yet.
 
 **F Linux homes**  
 Detect + Tails/Qubes-DVM ephemeral default + packaging notes. Packages
@@ -116,8 +121,10 @@ Refuse-only. Pref flip is not a grant. `javascript:` refused.
    list. Compatibility is per document, not “the web.”
 3. **Do not start a JS engine.** Locked: Frihart Rust only. Starting G
    now eats a year and leaks. Pref flip is not a grant.
-4. **Do not embed** V8, SpiderMonkey, JavaScriptCore, QuickJS, Gecko,
-   Blink, WebKit, Servo, or CEF. Do not execute Firefox add-ons.
+4. **Servo is Compat only.** Clearnet Compat may use Servo. Reader,
+   Tor, and I2P stay on the own engine. Do not embed V8,
+   JavaScriptCore, QuickJS, Gecko, Blink, WebKit, or CEF beside Servo.
+   Do not execute Firefox add-ons. Do not point Servo at Tor or I2P.
 5. **Do not split the network process** until the claim list is useful.
    Isolation theater is worse than documented in-process rustls.
 6. **Do not publish Tails/Qubes packages** until Arch/Fedora/Debian
@@ -144,8 +151,11 @@ X25519), RFC 5869 HTML (HKDF), openbsd.org, openssh.com
 **Own engine: one more static document.** The partitioned HTTP cache is
 in: memory only, keyed by circuit + container + first party + URL, no
 `Cookie` / `Set-Cookie` / `Authorization`, cleared on wipe and profile
-switch. HTTP/2 and an in-memory DNS cache are still open. Structural
-pseudo-classes are in
+switch. HTTP/2 is still open. The clearnet DoH cache is in
+(2026-11-29): memory only, public addresses, keyed by DoH URL and
+ASCII name, smallest TTL, five-minute cap. TTL zero, mixed answers,
+and system-resolver answers are not stored. Tor and I2P do not read
+it. Structural pseudo-classes are in
 (`:first-child`, `:last-child`, `:only-child`, `:nth-child(An+B)` and the
 `*-of-type` / `nth-last-*` forms, plus `:not` of one simple selector).
 `:hover`, `:focus`, `:active`, `:empty`, `:is` and `:where` stay out.
@@ -162,7 +172,8 @@ On 2026-11-01 the gate keeps a transcript and a synthetic leak page
 passes `audit_loads` (local listener gets no connection). That does
 **not** turn `content.compat_default` on: a public page has not been
 audited the same way, and Servo's jar is still global and wiped every
-render. Do not embed Servo as the product engine.
+render. Servo is the Compat engine for clearnet. It is not the engine
+for reader, Tor, or I2P tabs.
 **libsodium.org** Forbidden (apex/www 307 → doc.libsodium.org 302 →
 libsodium.gitbook.io/doc) — NeedsJs, left unclaimed.
 **age-encryption.org** Forbidden (apex → GitHub) — NeedsJs, left

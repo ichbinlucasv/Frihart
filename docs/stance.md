@@ -87,6 +87,8 @@ not a product tier. See [pricing.md](pricing.md) and [SUPPORT.md](SUPPORT.md).
 - Tor and I2P tabs never use local DNS. Names go to SOCKS. `.onion` and
   `.i2p` are refused before any clearnet lookup. Servo refuses those
   names itself; the own engine still opens them on the matching tab.
+- Successful DoH answers stay in memory for at most five minutes. They
+  are not written to disk, and a system-resolver answer is not kept.
 - On Tails, the system resolver is Tor. A clearnet tab on Quad9 asks
   Quad9 outside Tor. Opt into the system resolver there if that tab
   should follow Tails.

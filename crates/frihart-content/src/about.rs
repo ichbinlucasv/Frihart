@@ -712,7 +712,9 @@ fn processes_page(url: &Url) -> Document {
                 "One long-lived `frihart --content-worker` per isolation key. \
                  no_new_privs + landlock + seccomp-bpf + rlimits (256M as, \
                  128 fds, no fork, no core). Chrome never applies the sandbox. \
-                 Crash falls back in-process. Fields live on the display list."
+                 If that worker stops, the page is not laid out in the browser \
+                 process. io_uring is denied, same as socket. Fields live on \
+                 the display list."
                     .into(),
             ),
         ],
@@ -2184,6 +2186,15 @@ fn dns(url: &Url, prefs: &Prefs) -> Document {
                  Quad9's published addresses, so that name is not looked up on \
                  the system resolver. A failed lookup stops. It does not fall \
                  through to the operating system unless you opt in."
+                    .into(),
+            ),
+            Block::Paragraph(
+                "A successful DoH answer is kept in memory for the smallest \
+                 record TTL, and never longer than five minutes. A TTL of zero \
+                 is not kept. Private and mixed answers are not kept. The \
+                 system resolver is not cached. Nothing is written to disk. \
+                 Wipe, shred, a profile switch, and a DNS setting change drop \
+                 the cache. Tor and I2P tabs do not read it."
                     .into(),
             ),
             Block::KeyValue {

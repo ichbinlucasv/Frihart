@@ -30,7 +30,8 @@ threats are:
 | Cookie scope | `Domain` must be this host or a dotted parent, checked again on send; no `Domain` stays host-only; `Path` is a segment prefix |
 | Cache leak | In-memory HTTP cache, keyed by circuit + container + first party + URL. No disk. Personalized responses (`Cookie`, `Authorization`, `Set-Cookie`) are not stored. Tor, I2P, and clearnet do not share entries |
 | Symlink swap | Profile and download writes use `O_NOFOLLOW`. A symlink is unlinked, not followed. Reads of profile files refuse a symlink |
-| DNS rebinding | Quad9 answers that are not public addresses are refused. A DoH failure with system fallback on is held to the same filter. `doh_mode = system` is the opt-in OS resolver and may return LAN addresses |
+| DNS rebinding | Quad9 answers that are not public addresses are refused. A DoH failure with system fallback on is held to the same filter. A mixed answer (one public address and one private) is not cached. `doh_mode = system` is the opt-in OS resolver and may return LAN addresses; those answers are not cached |
+| DNS cache | In memory only. Key is the DoH URL plus the ASCII name. Smallest address TTL, capped at five minutes. TTL zero is not stored. Not written to disk. Dropped on wipe, shred, profile switch, and a DNS plan change. Tor and I2P never read it. Not partitioned by container: the HTTP agent resolves without a container id, and an entry is a public address, not a cookie or a document. A local timing difference between containers is the remaining limit |
 | User-assisted code exec | Downloads `0600`, never executed; no extension runtime |
 | Tor leak | SOCKS only. Empty/dead SOCKS refuses. No clearnet fallback |
 | Supply-chain crates | Minimal deps, no upload/telemetry SDKs |
@@ -45,7 +46,7 @@ threats are:
 | Tracking | Policy crate, partitioned storage, frozen UA |
 | Fingerprinting | Deny or bucket surfaces; document every exception |
 | Network attacker | rustls, HTTPS-only, no custom CA surprises |
-| Compromised content process | Sandbox, no profile access, no raw sockets |
+| Compromised content process | Sandbox, no profile access, no raw sockets. `io_uring_setup`, `io_uring_enter`, and `io_uring_register` return EPERM so a ring cannot open a socket behind the `socket` deny. If the content worker stops, the `frihart` binary does not parse that page in the browser process |
 | Compromised network process | Cannot paint; cannot read chrome secrets beyond what it must send |
 
 ## Things we will not do "for security"
@@ -64,20 +65,24 @@ is created. `chmod` uses the file descriptor from an `O_NOFOLLOW` open,
 so it cannot follow a link that appeared at the destination. A profile
 *directory* that the user replaced with a symlink is not chmodded.
 
-`cargo audit` (2026-11-22) is clean of vulnerabilities in the default
-build. Two lockfile advisories were cleared the same day: `zip` 9.0.4 →
-9.8.1 (RUSTSEC-2026-0548, `ZipStreamReader` trusted the local header
-name; Frihart uses `ZipArchive` and never calls `extract`) and
-`libz-sys` 1.1.31 → 1.1.33 (RUSTSEC-2026-0544). `libz-sys` is a Servo
-lockfile dependency (`mozjs_sys`, `freetype-sys`, `fontsan`) and is not
-compiled into the default build.
+`cargo audit` (2026-11-29) is clean of vulnerabilities in the default
+build. `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592, `Url::origin` could
+overflow the stack on a nested `blob:` URL) and Servo's `cookie` 0.18.2
+→ 0.18.3 (RUSTSEC-2026-0594, private-cookie nonces can repeat after
+`fork`). Two lockfile advisories were cleared on 2026-11-22: `zip`
+9.0.4 → 9.8.1 (RUSTSEC-2026-0548) and `libz-sys` 1.1.31 → 1.1.33
+(RUSTSEC-2026-0544). `libz-sys` is a Servo lockfile dependency and is
+not compiled into the default build.
 
-One advisory remains and is listed in `.cargo/audit.toml` so the command
-exits clean: `libsqlite3-sys` 0.36.0 (RUSTSEC-2026-0459). It arrives
+Two advisories remain and are listed in `.cargo/audit.toml` so the
+command exits clean. `libsqlite3-sys` 0.36.0 (RUSTSEC-2026-0459) arrives
 through Servo 0.7.0, which requires `rusqlite ^0.38`. That major does
-not allow `libsqlite3-sys` 0.39. The default build leaves the `servo`
-feature off, so the library is not linked until Compat is compiled. The
-ignore comes off when a Servo release allows the upgrade.
+not allow `libsqlite3-sys` 0.39. `cookie` 0.16.2 (RUSTSEC-2026-0594)
+arrives through Servo's `webdriver` 0.54, which requires `cookie ^0.16`.
+There is no patched 0.16 release. The default build leaves the `servo`
+feature off, so neither library is linked until Compat is compiled.
+Frihart's own cookie jar does not use the `cookie` crate. The ignores
+come off when a Servo release allows the upgrades.
 
 Unmaintained-crate warnings (bincode, chrono, paste, rustybuzz,
 ttf-parser, the `unic-*` crates) have no fixed upgrade. `rustix` 1.1.6

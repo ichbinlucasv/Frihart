@@ -188,7 +188,7 @@ before it can paint a page.
 - Downloads to a user-chosen directory, no execute-on-download
 - Referrer policy implementation matching prefs
 - User-Agent frozen; no Client Hints
-- Clearnet DNS-over-HTTPS. Quad9 is the default (2026-10-23); a custom URL or the system resolver is opt-in
+- Clearnet DNS-over-HTTPS. Quad9 is the default (2026-10-23); a custom URL or the system resolver is opt-in. Successful DoH answers are cached in memory only (2026-11-29): public addresses, smallest TTL, five-minute cap, not across a DNS plan change. System-resolver answers are not cached. Tor and I2P do not read the cache.
 - Certificate error pages that are honest
 - Local integration tests against a test listener (no live web in CI)
 
@@ -615,7 +615,7 @@ A sustainable rhythm for a long project:
 - [x] Partitioned in-memory HTTP cache (circuit + container + first party + URL). No disk. No `Cookie` / `Authorization` / `Set-Cookie` / `no-store`. Tor, I2P, and clearnet do not share entries. Cleared on wipe, shred, and profile switch (2026-11-22)
 - [x] Tor tabs refuse clearnet (no silent fallback)
 - [x] I2P tabs refuse clearnet (system i2pd/I2P, SOCKS 4447)
-- [x] Clearnet DNS defaults to Quad9 DoH (`https://dns.quad9.net/dns-query`); system resolver is opt-in (`network.doh_mode = system` or `network.dns_system_fallback`). Tor and I2P tabs still use no local DNS. `.onion` / `.i2p` never reach the clearnet resolver. A private or link-local DoH answer is refused, and the same filter applies when DoH fails and system fallback is on (2026-11-15). `doh_mode = system` can still return a LAN address. Still open: an in-memory DNS cache, DNS-over-TLS as a second transport, and a decision on whether Tails and Whonix clearnet tabs should force the system resolver so they stay inside Tor. A custom DoH URL is `network.doh_mode = custom` in prefs.toml (no text field in the chrome yet).
+- [x] Clearnet DNS defaults to Quad9 DoH (`https://dns.quad9.net/dns-query`); system resolver is opt-in (`network.doh_mode = system` or `network.dns_system_fallback`). Tor and I2P tabs still use no local DNS. `.onion` / `.i2p` never reach the clearnet resolver. A private or link-local DoH answer is refused, and the same filter applies when DoH fails and system fallback is on (2026-11-15). `doh_mode = system` can still return a LAN address. Done 2026-11-29: an in-memory DoH cache (`frihart_net` DNS cache). Public answers only, keyed by DoH URL and ASCII name, smallest TTL, capped at five minutes, TTL zero and mixed or private answers not stored, system-resolver answers not stored, dropped on wipe, shred, profile switch, and a DNS plan change. Not partitioned by container (the resolver inside the HTTP agent does not see the container; entries are public addresses only). Still open: DNS-over-TLS as a second transport, and a decision on whether Tails and Whonix clearnet tabs should force the system resolver so they stay inside Tor. A custom DoH URL is `network.doh_mode = custom` in prefs.toml (no text field in the chrome yet).
 - [x] `.onion` / `.i2p` fail closed on the wrong circuit (no clearnet DNS)
 - [x] `about:stack` detects local Tor/I2P/GPG/SimpleX/Session/Meshtastic/XMR
 - [x] HTML subset + arena DOM + CSS/layout/gfx pipeline
@@ -629,9 +629,9 @@ A sustainable rhythm for a long project:
 - [x] Content sandbox: no_new_privs + landlock (child only)
 - [x] Landlock child cannot `open()` profile `prefs.toml`
 - [x] IsolationKey + cookie jar partitioned by circuit (direct/tor/i2p)
-- [x] seccomp-bpf deny-list on the content worker
+- [x] seccomp-bpf deny-list on the content worker, including `io_uring_setup`, `io_uring_enter`, and `io_uring_register` (2026-11-29). A ring can issue `socket` and `connect` without those syscalls; the three entry points return EPERM.
 - [x] Find-in-page on the display list
-- [x] `frihart --content-worker` sandboxed layout process
+- [x] `frihart --content-worker` sandboxed layout process. If that worker stops, the frihart binary does not lay the page out in the browser process (2026-11-29). A test executable that is not named `frihart` still lays out in process, because it has no browser child to sandbox.
 - [x] One long-lived worker per isolation key
 - [x] Form fields on the display list (no second paint path)
 - [x] Tails / Qubes-DVM default to private profile
