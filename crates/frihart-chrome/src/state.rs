@@ -555,7 +555,16 @@ impl Browser {
         let kind = select_engine(net, tab.mode, frihart_engine_servo::AVAILABLE);
         if kind == EngineKind::Servo {
             let js = self.site_js_allowed();
-            match self.servo.render_html_with_js(&html, width, js) {
+            let host = self.active_host();
+            let container = self.active_tab().container.0;
+            match self.servo.render_html_for_site(
+                &html,
+                width,
+                js,
+                &host,
+                container,
+                &mut self.compat_jars,
+            ) {
                 Ok(rendered) => {
                     let tab = self.active_tab_mut();
                     tab.frame = Some(rendered.display);
@@ -839,16 +848,31 @@ impl Browser {
             );
         if use_compat_jar {
             let host = target.host_str().unwrap_or("").to_string();
-            let jar = self.compat_jars.for_site_mut(&host);
-            fetch(FetchRequest {
-                url: &target,
-                profile: &self.profile,
-                client: &self.client,
-                jar,
-                blocker: &self.blocker,
-                container,
-                mode,
-            })
+            // A public suffix, an IP, or a hidden-network name gets no
+            // jar. The fetch still runs, against a jar that is dropped,
+            // so it cannot read or write another site's cookies.
+            if let Some(jar) = self.compat_jars.for_site_mut(&host) {
+                fetch(FetchRequest {
+                    url: &target,
+                    profile: &self.profile,
+                    client: &self.client,
+                    jar,
+                    blocker: &self.blocker,
+                    container,
+                    mode,
+                })
+            } else {
+                let mut discarded = CookieJar::default();
+                fetch(FetchRequest {
+                    url: &target,
+                    profile: &self.profile,
+                    client: &self.client,
+                    jar: &mut discarded,
+                    blocker: &self.blocker,
+                    container,
+                    mode,
+                })
+            }
         } else {
             fetch(FetchRequest {
                 url: &target,
@@ -919,6 +943,9 @@ impl Browser {
     }
 
     fn replace_profile(&mut self, profile: Profile) {
+        // Compat cookies are not in cookies.json. Drop them with the
+        // profile they belonged to, or the next profile would inherit them.
+        self.compat_jars.clear();
         let persist = !profile.is_ephemeral() && profile.prefs().privacy.persist_cookies;
         let enabled = profile.prefs().privacy.blocker;
         let jar = if persist {

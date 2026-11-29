@@ -310,18 +310,21 @@ impl HttpClient for RustlsClient {
         } else {
             request.url.clone()
         };
-        let first_party = current.host_str().unwrap_or("").to_ascii_lowercase();
+        // Cache stays keyed by the exact host. Cookies are keyed by the
+        // registrable domain inside the jar. A redirect is third-party
+        // when the site changes, not when only the subdomain changes.
+        let origin_host = current.host_str().unwrap_or("").to_ascii_lowercase();
         let partition = CachePartition {
             circuit,
             container,
-            first_party: first_party.clone(),
+            first_party: origin_host.clone(),
         };
 
         for _ in 0..=MAX_REDIRECTS {
             if policy.strip_tracking() {
                 current = crate::strip_tracking(&current);
             }
-            if crate::private_redirect(&first_party, current.host_str().unwrap_or("")) {
+            if crate::private_redirect(&origin_host, current.host_str().unwrap_or("")) {
                 return Err(FrihartError::network("blocked private"));
             }
             // .onion / .i2p http is inside an encrypted circuit. HTTPS-only
@@ -339,8 +342,10 @@ impl HttpClient for RustlsClient {
 
             request.url = current.clone();
             apply_identity_headers(&mut request, policy, circuit);
+            let third =
+                !crate::public_suffix::same_site(&origin_host, current.host_str().unwrap_or(""));
             if let Some(cookie) =
-                jar.header_for(&current, &first_party, container, circuit, policy, false)
+                jar.header_for(&current, &origin_host, container, circuit, policy, third)
             {
                 request.headers.push(("Cookie".into(), cookie));
             }
@@ -382,11 +387,10 @@ impl HttpClient for RustlsClient {
 
             for (name, value) in &headers {
                 if name.eq_ignore_ascii_case("set-cookie") {
-                    let third = current.host_str().unwrap_or("") != first_party;
-                    jar.store(
+                    let _ = jar.store(
                         value,
                         &current,
-                        &first_party,
+                        &origin_host,
                         container,
                         circuit,
                         policy,

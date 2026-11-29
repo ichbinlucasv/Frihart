@@ -14,6 +14,7 @@ mod dns_cache;
 mod download;
 mod headers;
 mod http_cache;
+mod public_suffix;
 pub mod tor_control;
 
 pub use addr::{HostClass, classify_host, classify_ip, is_sensitive, private_redirect};
@@ -22,11 +23,16 @@ pub use client::{
     FetchMode, NetFail, RustlsClient, classify_error, content_type, decode_body, redirect_target,
     refuse_wrong_net,
 };
-pub use cookie::{CookieJar, SiteCookieJars, StoredCookie};
+pub use cookie::{
+    CookieJar, ImportedCookie, ServoCookieSeed, SiteCookieJars, StoredCookie, servo_cookie_urls,
+};
 pub use dns::SharedClearnetDns;
 pub use download::{DownloadLog, DownloadRecord, filename_for, save_download, should_save};
 pub use headers::apply_identity_headers;
 pub use http_cache::{CachePartition, HttpCache};
+pub use public_suffix::{
+    compat_site_key, cookie_partition_key, is_public_suffix, registrable_domain, same_site,
+};
 
 use std::path::PathBuf;
 

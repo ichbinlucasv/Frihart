@@ -2106,6 +2106,7 @@ dependencies = [
 name = "frihart-engine-servo"
 version = "0.1.0"
 dependencies = [
+ "cookie 0.18.3",
  "dpi",
  "frihart-blocker",
  "frihart-config",

@@ -15,8 +15,10 @@
 //! than Frihart's frozen one; an oversized header list; a `Cookie` or
 //! `Authorization` whose document host and request host are not the same
 //! site; `Proxy-Authorization` always (that credential belongs to a proxy,
-//! and the origin would see it inside the tunnel). The page Servo is
-//! handed today is a `data:` URL, which has no host, so `Cookie` and
+//! and the origin would see it inside the tunnel). Same site is the
+//! registrable domain, so `www.example.com` and `cdn.example.com` match
+//! and `bank.co.uk` does not match `other.co.uk`. When the caller has no
+//! document host (a `data:` page with no site), `Cookie` and
 //! `Authorization` are refused. `Origin` may be `null` (the opaque
 //! `data:` origin). Any other origin must be `https` on that document
 //! host, default port only. A `.onion` or `.i2p` host on the document,
@@ -115,33 +117,16 @@ pub fn hidden_network_host(host: &str) -> bool {
     )
 }
 
-/// True when two hosts are equal, or one is a parent of the other.
+/// True when two hosts are the same site (the same registrable domain).
 ///
-/// `notevil.com` does not share a site with `evil.com`. Sibling names such
-/// as `www.example.com` and `cdn.example.com` do not either: without a
-/// public-suffix list, sharing only a parent label is not enough.
+/// `www.example.com` and `cdn.example.com` share a site. `notevil.com`
+/// does not share one with `evil.com`. `bank.co.uk` does not share one
+/// with `other.co.uk`, and `foo.github.io` does not share one with
+/// `bar.github.io`: those parents are public suffixes. A public suffix
+/// shares a site with nothing. The rule lives in `frihart_net` so the
+/// cookie jar and this gate cannot drift.
 pub fn hosts_share_site(document_host: &str, request_host: &str) -> bool {
-    fn label(host: &str) -> Option<String> {
-        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        if h.is_empty() || h.bytes().any(|c| c == b':' || c == b'/' || c == b' ') {
-            return None;
-        }
-        Some(h)
-    }
-    let (Some(a), Some(b)) = (label(document_host), label(request_host)) else {
-        return false;
-    };
-    if a == b {
-        return true;
-    }
-    let (longer, shorter) = if a.len() >= b.len() {
-        (&a, &b)
-    } else {
-        (&b, &a)
-    };
-    longer.len() > shorter.len()
-        && longer.as_bytes()[longer.len() - shorter.len() - 1] == b'.'
-        && longer.ends_with(shorter.as_str())
+    frihart_net::same_site(document_host, request_host)
 }
 
 /// Decide one Servo load. `header_names` are the request's header names
@@ -599,6 +584,28 @@ mod tests {
                 Some("cdn.example.com"),
                 None
             ),
+            Ok(())
+        );
+        assert_eq!(
+            check_request(
+                "https",
+                cookie,
+                Some(UA),
+                Some("www.bank.co.uk"),
+                Some("www.other.co.uk"),
+                None
+            ),
+            Err(Refusal::Cookie)
+        );
+        assert_eq!(
+            check_request(
+                "https",
+                cookie,
+                Some(UA),
+                Some("foo.github.io"),
+                Some("bar.github.io"),
+                None
+            ),
             Err(Refusal::Cookie)
         );
         assert_eq!(
@@ -614,6 +621,9 @@ mod tests {
         );
         assert!(!hosts_share_site("notevil.com", "evil.com"));
         assert!(hosts_share_site("www.example.com", "example.com"));
+        assert!(hosts_share_site("www.example.com", "cdn.example.com"));
+        assert!(!hosts_share_site("www.bank.co.uk", "www.other.co.uk"));
+        assert!(!hosts_share_site("foo.github.io", "bar.github.io"));
     }
 
     #[test]
@@ -834,6 +844,17 @@ mod tests {
         );
         assert_eq!(
             check_request("https", auth, Some(UA), doc, Some("cdn.example.com"), None),
+            Ok(())
+        );
+        assert_eq!(
+            check_request(
+                "https",
+                auth,
+                Some(UA),
+                Some("www.bank.co.uk"),
+                Some("www.other.co.uk"),
+                None
+            ),
             Err(Refusal::Credential)
         );
         // Same host still must not send a proxy credential to the origin.
@@ -968,9 +989,19 @@ mod tests {
             audit_loads(&[foreign]),
             Err(AuditFail::Allowed(Refusal::UserAgent))
         );
-        let cookie = observed(
+        let same_site_cookie = observed(
             "https",
             Some("cdn.example.com"),
+            &["Cookie"],
+            UaCheck::Frozen,
+            None,
+            Some("www.example.com"),
+            Ok(()),
+        );
+        assert_eq!(audit_loads(&[same_site_cookie]), Ok(()));
+        let cookie = observed(
+            "https",
+            Some("tracker.test"),
             &["Cookie"],
             UaCheck::Frozen,
             None,

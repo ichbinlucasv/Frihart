@@ -14,14 +14,22 @@ use servo::{
     WebViewBuilder, WebViewDelegate,
 };
 
-use frihart_net::SharedClearnetDns;
+use cookie::Cookie;
 use frihart_net::compat_proxy::{CompatPolicy, CompatProxy};
+use frihart_net::{ImportedCookie, ServoCookieSeed, SharedClearnetDns, SiteCookieJars};
 
 use crate::gate::GateStats;
 use crate::prefs::HardenedPrefs;
 
 /// Longest a single render may take before it is abandoned.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The one site whose cookies may enter Servo for a single render.
+pub(crate) struct SiteCookies<'a> {
+    pub document_host: &'a str,
+    pub container: u32,
+    pub jars: &'a mut SiteCookieJars,
+}
 
 pub(crate) struct Frame {
     pub title: String,
@@ -42,6 +50,8 @@ impl EventLoopWaker for PollWaker {
 struct Watch {
     complete: Cell<bool>,
     gate: Arc<GateStats>,
+    /// Clearnet site this `data:` document belongs to. `None` refuses cookies.
+    document_host: Option<String>,
 }
 impl WebViewDelegate for Watch {
     /// Every HTTP(S) load Servo makes passes here before it leaves Servo;
@@ -57,17 +67,17 @@ impl WebViewDelegate for Watch {
             .headers
             .get("origin")
             .map(|v| v.to_str().unwrap_or("\u{fffd}"));
-        // The document is a data: URL (see `render`), so it has no host.
-        // A Cookie or Authorization inside the TLS tunnel is refused until
-        // a real document host is known and shares a site with this request.
-        // Origin may be `null`; any other origin needs that document host.
+        // The document bytes are a data: URL (see `render`). The embedder
+        // still names the clearnet site they belong to, when it has one.
+        // Cookie and Authorization are allowed only for that site. Origin
+        // may be `null`; any other origin needs that document host.
         // A `.onion` or `.i2p` request or origin host is refused here as
         // well, before the proxy. The decision is kept on the leak transcript.
         let verdict = self.gate.observe(
             req.url.scheme(),
             names,
             ua,
-            None,
+            self.document_host.as_deref(),
             req.url.host_str(),
             origin,
         );
@@ -195,9 +205,9 @@ impl Headless {
         self.gate.audit()
     }
 
-    /// Forget everything Servo stored while rendering: cookies, local and
-    /// session storage, and the HTTP cache. Servo's jar is one global jar,
-    /// not partitioned per first party, so no state may outlive a page.
+    /// Forget Servo's global jar, local and session storage, and its HTTP
+    /// cache. The jar is not partitioned, so it must be empty between
+    /// renders. Frihart's own [`SiteCookieJars`] is the per-site store.
     fn forget_site_state(&self) {
         let sdm = self.servo.site_data_manager();
         sdm.clear_cookies(None);
@@ -208,6 +218,54 @@ impl Headless {
             sdm.clear_site_data(&refs, StorageType::all());
         }
         self.servo.network_manager().clear_cache();
+    }
+
+    /// Put this site's cookies into Servo's empty global jar.
+    fn install_cookies(&self, seeds: &[ServoCookieSeed]) {
+        let sdm = self.servo.site_data_manager();
+        for seed in seeds {
+            let Ok(url) = url::Url::parse(&seed.url) else {
+                continue;
+            };
+            sdm.set_cookie_for_url(url, servo_cookie(seed), None);
+        }
+    }
+
+    /// Read back cookies Servo would send to this site, and store only
+    /// those that still belong to it. Paths other than `/` are visible
+    /// only when Frihart already knew that path (the gate does not keep
+    /// URL paths). A third-party host is not queried.
+    fn harvest_cookies(
+        &self,
+        host: &str,
+        container: u32,
+        jars: &mut SiteCookieJars,
+        log_from: usize,
+    ) {
+        let allowed: Vec<String> = self
+            .gate
+            .observed()
+            .into_iter()
+            .skip(log_from)
+            .filter(|load| load.verdict.is_ok())
+            .filter_map(|load| load.host)
+            .collect();
+        let urls = frihart_net::servo_cookie_urls(host, allowed.iter().map(String::as_str));
+        let sdm = self.servo.site_data_manager();
+        let mut imported = Vec::new();
+        for url in urls {
+            let Ok(parsed) = url::Url::parse(&url) else {
+                continue;
+            };
+            let url_host = parsed.host_str().unwrap_or("").to_string();
+            if url_host.is_empty() {
+                continue;
+            }
+            for cookie in sdm.cookies_for_url(parsed, servo::CookieSource::HTTP) {
+                imported.push(imported_cookie(&cookie, &url_host));
+            }
+        }
+        jars.accept_servo_cookies(host, container, &imported);
     }
 
     fn spin_until(&self, deadline: Instant, done: impl Fn() -> bool) -> bool {
@@ -227,27 +285,53 @@ impl Headless {
         w: u32,
         h: u32,
         javascript: bool,
+        mut site: Option<&mut SiteCookies<'_>>,
     ) -> Result<Frame, EngineError> {
+        let document_host = site.as_ref().map(|site| site.document_host);
+        if let Some(host) = document_host
+            && crate::gate::hidden_network_host(host)
+        {
+            return Err(EngineError::Refused("servo does not render onion or i2p"));
+        }
         if self.ctx.size() != dpi::PhysicalSize::new(w, h) {
             self.ctx.resize(dpi::PhysicalSize::new(w, h));
         }
-        // A page that failed half way must not leave state for the next one.
+        // Servo's jar, storage, and cache are global. Empty them, then
+        // lend only this site's cookies for the render.
+        let gate_host = document_host
+            .filter(|host| frihart_net::compat_site_key(host).is_some())
+            .map(str::to_string);
+        let seeds = match (gate_host.as_deref(), site.as_mut()) {
+            (Some(host), Some(site)) => site.jars.seeds_for_servo(host, site.container),
+            _ => Vec::new(),
+        };
         self.forget_site_state();
+        self.install_cookies(&seeds);
         let html = if javascript {
             html.to_string()
         } else {
             crate::prefs::strip_scripts(html)
         };
+        let log_from = self.gate.observed().len();
         let watch = Rc::new(Watch {
             complete: Cell::new(false),
             gate: self.gate.clone(),
+            document_host: gate_host.clone(),
         });
+        let url = match data_url(&html) {
+            Ok(url) => url,
+            Err(err) => {
+                self.forget_site_state();
+                return Err(err);
+            }
+        };
         let webview = WebViewBuilder::new(&self.servo, self.ctx.clone())
-            .url(data_url(&html)?)
+            .url(url)
             .delegate(watch.clone())
             .build();
         let deadline = Instant::now() + RENDER_TIMEOUT;
         if !self.spin_until(deadline, || watch.complete.get()) {
+            self.forget_site_state();
             return Err(EngineError::Failed("Servo load timed out".into()));
         }
         let shot: Rc<RefCell<Option<Result<RgbaImage, String>>>> = Rc::default();
@@ -256,15 +340,23 @@ impl Headless {
             *sink.borrow_mut() = Some(r.map_err(|e| format!("{e:?}")));
         });
         if !self.spin_until(deadline, || shot.borrow().is_some()) {
+            self.forget_site_state();
             return Err(EngineError::Failed("Servo screenshot timed out".into()));
         }
-        let img = shot
-            .borrow_mut()
-            .take()
-            .expect("checked above")
-            .map_err(EngineError::Failed)?;
+        let img = match shot.borrow_mut().take().expect("checked above") {
+            Ok(img) => img,
+            Err(err) => {
+                self.forget_site_state();
+                return Err(EngineError::Failed(err));
+            }
+        };
         let title = webview.page_title().unwrap_or_default();
         drop(webview);
+        if let (Some(host), Some(site)) = (gate_host.as_deref(), site.as_mut()) {
+            self.harvest_cookies(host, site.container, site.jars, log_from);
+        }
+        // The global jar is empty again. The site's cookies, if any, are
+        // in `jars` and nowhere else.
         self.forget_site_state();
         Ok(Frame {
             title,
@@ -272,5 +364,38 @@ impl Headless {
             height: img.height(),
             rgba: img.into_raw(),
         })
+    }
+}
+
+fn servo_cookie(seed: &ServoCookieSeed) -> Cookie<'static> {
+    let mut built = Cookie::build((seed.name.clone(), seed.value.clone())).path(seed.path.clone());
+    if let Some(domain) = &seed.domain {
+        built = built.domain(domain.clone());
+    }
+    if seed.secure {
+        built = built.secure(true);
+    }
+    if seed.http_only {
+        built = built.http_only(true);
+    }
+    built.build()
+}
+
+fn imported_cookie(cookie: &Cookie<'_>, url_host: &str) -> ImportedCookie {
+    let expired = match cookie.expires() {
+        Some(cookie::Expiration::DateTime(when)) => when <= cookie::time::OffsetDateTime::now_utc(),
+        Some(cookie::Expiration::Session) | None => false,
+    };
+    ImportedCookie {
+        name: cookie.name().to_string(),
+        value: cookie.value().to_string(),
+        domain: cookie
+            .domain()
+            .map(|d| d.trim_start_matches('.').to_ascii_lowercase()),
+        path: cookie.path().unwrap_or("/").to_string(),
+        secure: cookie.secure().unwrap_or(false),
+        http_only: cookie.http_only().unwrap_or(false),
+        expired,
+        url_host: url_host.to_string(),
     }
 }

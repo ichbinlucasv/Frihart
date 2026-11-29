@@ -145,6 +145,29 @@ impl ServoEngine {
         ))
     }
 
+    /// Compat render for one clearnet site.
+    ///
+    /// `document_host` is the page's host. Cookies for that registrable
+    /// domain are copied into Servo for the render and copied back out
+    /// afterwards. Servo's own jar is wiped on the way in and on the way
+    /// out, so two sites never share it. `.onion` and `.i2p` are refused.
+    /// Tor and I2P must never call this path.
+    #[cfg(not(feature = "servo"))]
+    pub fn render_html_for_site(
+        &mut self,
+        html: &str,
+        viewport_w: f32,
+        javascript: bool,
+        document_host: &str,
+        container: u32,
+        jars: &mut frihart_net::SiteCookieJars,
+    ) -> Result<Rendered, EngineError> {
+        let _ = (html, viewport_w, javascript, document_host, container, jars);
+        Err(EngineError::Unavailable(
+            "this build has no Servo Compat engine (cargo feature `servo`)",
+        ))
+    }
+
     #[cfg(feature = "servo")]
     pub fn render_html_with_js(
         &mut self,
@@ -160,7 +183,47 @@ impl ServoEngine {
             .inner
             .as_mut()
             .expect("just set")
-            .render(html, w, h, javascript)?;
+            .render(html, w, h, javascript, None)?;
+        let mut display = frihart_gfx::DisplayList::default();
+        display.ops.push(frihart_gfx::DisplayOp::Image {
+            x: 0.0,
+            y: 0.0,
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba,
+        });
+        Ok(Rendered {
+            title: frame.title,
+            display,
+        })
+    }
+
+    #[cfg(feature = "servo")]
+    pub fn render_html_for_site(
+        &mut self,
+        html: &str,
+        viewport_w: f32,
+        javascript: bool,
+        document_host: &str,
+        container: u32,
+        jars: &mut frihart_net::SiteCookieJars,
+    ) -> Result<Rendered, EngineError> {
+        let (w, h) = Self::clamp_viewport(viewport_w, DEFAULT_VIEWPORT_H);
+        if self.inner.is_none() {
+            self.inner = Some(headless::Headless::new(w, h, self.dns.clone())?);
+        }
+        let mut site = headless::SiteCookies {
+            document_host,
+            container,
+            jars,
+        };
+        let frame = self.inner.as_mut().expect("just set").render(
+            html,
+            w,
+            h,
+            javascript,
+            Some(&mut site),
+        )?;
         let mut display = frihart_gfx::DisplayList::default();
         display.ops.push(frihart_gfx::DisplayOp::Image {
             x: 0.0,
