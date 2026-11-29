@@ -73,7 +73,8 @@ pub fn landlock_abi() -> Option<u32> {
 /// Syscalls the content filter returns EPERM for. Names, not numbers.
 pub fn seccomp_denies() -> &'static [&'static str] {
     &[
-        "socket", "connect", "accept", "bind", "listen", "clone", "fork", "exec", "ptrace", "mount",
+        "socket", "connect", "accept", "bind", "listen", "clone", "fork", "exec", "ptrace",
+        "mount", "io_uring",
     ]
 }
 
@@ -372,6 +373,11 @@ fn denied_syscall_nrs() -> Vec<u32> {
         libc::SYS_kexec_load as u32,
         libc::SYS_finit_module as u32,
         435, // clone3 (linux 5.3+)
+        // io_uring issues socket and connect from the ring, which would
+        // skip the socket(2) and connect(2) denies above.
+        libc::SYS_io_uring_setup as u32,
+        libc::SYS_io_uring_enter as u32,
+        libc::SYS_io_uring_register as u32,
     ];
     #[cfg(not(target_arch = "aarch64"))]
     {
@@ -467,6 +473,7 @@ mod tests {
         let s = SandboxSpec::content_default();
         assert!(s.enabled && s.landlock && s.no_new_privs && s.seccomp && s.rlimits);
         assert!(seccomp_denies().contains(&"socket"));
+        assert!(seccomp_denies().contains(&"io_uring"));
         assert!(seccomp_denies().contains(&"exec"));
         assert!(rlimit_names().iter().any(|n| n.starts_with("as=")));
     }
@@ -544,6 +551,43 @@ mod tests {
         }
         .expect("spawn");
         assert!(status.success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn seccomp_denies_io_uring() {
+        use std::os::unix::process::CommandExt;
+        use std::process::Command;
+
+        let spec = SandboxSpec {
+            enabled: true,
+            seccomp: true,
+            landlock: false,
+            no_new_privs: true,
+            rlimits: false,
+        };
+        let mut cmd = Command::new("/bin/true");
+        let status = unsafe {
+            cmd.pre_exec(move || {
+                spec.apply()
+                    .map(|_| ())
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                // A null params pointer is EFAULT when the call is allowed
+                // and EPERM when the filter denies it. ENOSYS would mean
+                // the number was not in the filter.
+                let rc = libc::syscall(libc::SYS_io_uring_setup, 8, std::ptr::null_mut::<u8>());
+                if rc < 0 {
+                    let err = std::io::Error::last_os_error();
+                    if err.raw_os_error() == Some(libc::EPERM) {
+                        libc::_exit(0);
+                    }
+                }
+                libc::_exit(2);
+            })
+            .status()
+        }
+        .expect("spawn");
+        assert!(status.success(), "content seccomp must deny io_uring_setup");
     }
 
     #[cfg(target_os = "linux")]
