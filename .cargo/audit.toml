@@ -6,6 +6,13 @@
 ignore = [
     # Servo 0.7.0 pins rusqlite 0.38, which pins libsqlite3-sys 0.36.0.
     # The fix is libsqlite3-sys >= 0.39.0. The `servo` feature is off by
-    # default, so this library is not linked into the default build.
+    # default, so this library is not linked until Compat is compiled.
     "RUSTSEC-2026-0459",
+    # Servo 0.7.0's webdriver 0.54 requires cookie ^0.16. There is no
+    # patched 0.16 release (the fix is cookie >= 0.18.3). cookie 0.18,
+    # used by servo-net, is already at 0.18.3. The 0.16 copy is not
+    # linked into the default build. Frihart's own cookie jar does not
+    # use this crate. Drop this ignore when Servo no longer pulls
+    # webdriver's cookie 0.16.
+    "RUSTSEC-2026-0594",
 ]
