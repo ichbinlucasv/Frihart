@@ -176,7 +176,7 @@ private IP reach the proxy and are refused without any lookup.
 *2026-10-15:* Chrome strips tracking parameters on every navigate (and
 `open_url`); the strip list grew (Matomo, TikTok `ttclid`, LinkedIn,
 etc.). Compat clearnet fetches Frihart performs itself use
-`SiteCookieJars` (one jar per first-party host), never the profile jar.
+`SiteCookieJars` (one jar per registrable domain, not the raw host), never the profile jar.
 Still open for M3: in-tunnel Cookie / Client-Hints / header audit inside
 Servo (the CONNECT tunnel is TLS end to end), and a leak test against a
 live page.
@@ -226,19 +226,48 @@ accepts nothing, hidden-network and non-HTTPS loads are refused, and no
 allowed load carries a cookie or a foreign User-Agent. This is an
 in-process audit of a page Frihart handed Servo as a `data:` URL, not a
 soak of a public site. `content.compat_default` stays off until that
-public check is done. The partitioned Servo jar is still open: Servo's
-jar is wiped before and after every render.
+public check is done.
+
+*2026-11-29:* Servo's jar is still one global jar. Frihart does not leave
+cookies in it. `Headless::render` wipes cookies, site storage, and the
+HTTP cache, copies the current site's Direct cookies in from
+`SiteCookieJars`, and after a successful paint copies back only cookies
+Servo would send to `https://<host>/` for that registrable domain. It
+wipes Servo again on the way out, including when the load or the
+screenshot times out. The site key is the registrable domain from the
+vendored Public Suffix List (`data/public_suffix_list.dat`, MPL-2.0,
+that file only; snapshot 2026-11-28, commit `a2d30856`).
+`www.example.com` and `cdn.example.com` share a jar. `bank.co.uk` and
+`other.co.uk` do not, and neither do `foo.github.io` and
+`bar.github.io`. `.onion`, `.i2p`, an IP address, and a public suffix
+get no jar, and a hidden-network host is refused before Servo starts.
+The profile `CookieJar` uses the same site key. A `Domain` that is a
+public suffix is refused on store and again on send. Host-only cookies
+still do not leave the host that set them. The HTTP cache key is still
+the exact host.
+
+What this does not do: localStorage and sessionStorage are still
+discarded every render, and so is Servo's HTTP cache. The Compat jars
+are memory only and are cleared on wipe, reset, shred, and profile
+switch. The document URL is still `data:`, so `document.cookie` is the
+opaque origin, not the site's `https` origin. A cookie whose path is not `/`
+is imported only when Frihart already stored that path, because the
+gate transcript has no URL path. Positive `Max-Age` and `Expires` are
+not applied; `Max-Age<=0` deletes. `SameSite` is not stored (cross-site
+sends are already blocked). `content.compat_default` stays off.
 
 `GateStats` counts both outcomes (`ServoEngine::gate_counts`); the Servo
 feature test checks that a plain-HTTP image is refused by the gate and
 that HTTPS images to a special-use name and a private IP pass the gate
 and are then refused by the proxy.
 
-Servo 0.7's cookie jar and storage are global to the instance, not
-partitioned per site. Until Frihart can give Servo one jar per
-first-party site, `Headless` clears cookies, all site data and the HTTP
-cache before and after every render. Compat pages therefore cannot keep
-a login yet; that is the price of no cross-site state.
+Servo 0.7's cookie jar, storage, and HTTP cache are global to the
+instance. Frihart's per-site store is `SiteCookieJars` (2026-11-29):
+cookies for one registrable domain are copied in for the render and
+copied back out, and Servo's jar is empty again afterwards. Storage
+and Servo's HTTP cache are still cleared every render, so a Compat
+page can keep a cookie across renders in the same session and cannot
+keep localStorage. The profile jar on disk is a different store.
 
 ## Supply chain (2026-10-17)
 

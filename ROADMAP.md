@@ -611,7 +611,7 @@ A sustainable rhythm for a long project:
 - [ ] Multi-window (WindowId exists; one window still)
 - [x] Bookmarks / history as about: pages
 - [x] rustls fetch + view-source (Phase 2)
-- [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send, so a jar on disk cannot widen `Domain=com` (2026-11-15)
+- [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send (2026-11-15). A public suffix is refused too (`com`, `co.uk`, `github.io`), including a suffix written into the jar on disk. The partition is the registrable domain from the vendored Public Suffix List (2026-11-29): `www.example.com` and `cdn.example.com` share a site, `bank.co.uk` and `other.co.uk` do not, and a host-only cookie still stays on the host that set it.
 - [x] Partitioned in-memory HTTP cache (circuit + container + first party + URL). No disk. No `Cookie` / `Authorization` / `Set-Cookie` / `no-store`. Tor, I2P, and clearnet do not share entries. Cleared on wipe, shred, and profile switch (2026-11-22)
 - [x] Tor tabs refuse clearnet (no silent fallback)
 - [x] I2P tabs refuse clearnet (system i2pd/I2P, SOCKS 4447)
@@ -783,8 +783,21 @@ Own engine keeps Tor, I2P and reader tabs; Servo renders clearnet
   at a local listener, a special-use name, a private address, `.onion`
   and `.i2p`: nothing connects locally, and no allowed load carries a
   cookie or a foreign User-Agent. That is not a public-site soak.
-  Still open: per-site partitioned Servo jar (needed for Compat logins),
-  and the same audit against a public page before M5 turns the default on.
+  *2026-11-29:* Frihart keeps one Compat cookie jar per registrable
+  domain (`SiteCookieJars`, memory only, not `cookies.json`, separate
+  from the profile jar). Around each Compat render it wipes Servo's
+  global jar, copies that site's Direct cookies in, and copies back
+  only the same-site cookies Servo would send to `https://<host>/`.
+  `.onion`, `.i2p`, an IP, and a public suffix get no Compat jar.
+  Servo's localStorage, sessionStorage, and HTTP cache are still wiped
+  every render. The page Servo loads is still a `data:` URL, so
+  `document.cookie` is not that site's origin. `Cookie` and
+  `Authorization` are allowed when the page host and the request host
+  are the same registrable domain; `Origin` stays the exact host.
+  Positive `Max-Age` and `Expires` are not enforced, `SameSite` is not
+  stored, and a `Path` other than `/` is read back only when Frihart
+  already knew that path. Still open: the same audit against a public
+  page before M5 turns the default on.
 - [x] **M4 — Per-site JS toggle** in the protections panel (2026-10-16).
   `SiteJsStore` (profile `site_js.toml`, 0600) maps first-party host →
   allow; inherits global `privacy.javascript` (default false). Shields
@@ -799,8 +812,10 @@ Own engine keeps Tor, I2P and reader tabs; Servo renders clearnet
   site the own engine does not claim (`frihart_content::is_claimed_url`).
   Each clearnet navigation re-applies it unless the user picked the mode
   with Shift+E (`Tab::mode_pinned`); Tor/I2P stay Reader. *2026-11-01:*
-  the in-process leak audit of a synthetic page passes (see M3); the
-  public-page check is still open, so the default stays off.
+  the in-process leak audit of a synthetic page passes (see M3). The
+  per-site cookie jar landed on 2026-11-29. Servo's storage and HTTP
+  cache are still wiped every render, and the public-page check is
+  still open, so the default stays off.
 
 ## Campaign B-JS — Boa light JS (opt-in, per site)
 

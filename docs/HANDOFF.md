@@ -167,12 +167,20 @@ stays Reader, Tor, and I2P. The Servo request gate refuses `Referer`, a
 every `Proxy-Authorization`, an `Origin` other than `null` or `https`
 on the document host, a `.onion` or `.i2p` host, legacy client hints,
 Network Information headers and prefetch (`Purpose` / `Sec-Purpose`).
-The Compat document is still a `data:` URL, so `Cookie` is refused.
-On 2026-11-01 the gate keeps a transcript and a synthetic leak page
-passes `audit_loads` (local listener gets no connection). That does
-**not** turn `content.compat_default` on: a public page has not been
-audited the same way, and Servo's jar is still global and wiped every
-render. Servo is the Compat engine for clearnet. It is not the engine
+The page Servo loads is still a `data:` URL. Chrome passes the page
+host into the render, and the gate then allows `Cookie` and
+`Authorization` only for the same registrable domain. `Origin` stays
+the exact host. On 2026-11-01 the gate keeps a transcript and a
+synthetic leak page passes `audit_loads` (local listener gets no
+connection). That does **not** turn `content.compat_default` on: a
+public page has not been audited the same way. On 2026-11-29 cookies
+are keyed by the vendored Public Suffix List, and Frihart keeps a
+per-site Compat jar in memory: Servo's global jar is wiped, that
+site's cookies are copied in for the render, and same-site cookies
+are copied back out. Servo's localStorage, sessionStorage, and HTTP
+cache are still wiped every render. The Compat jar does not survive
+a restart. Positive `Max-Age` and `Expires` are not enforced.
+Servo is the Compat engine for clearnet. It is not the engine
 for reader, Tor, or I2P tabs.
 **libsodium.org** Forbidden (apex/www 307 → doc.libsodium.org 302 →
 libsodium.gitbook.io/doc) — NeedsJs, left unclaimed.

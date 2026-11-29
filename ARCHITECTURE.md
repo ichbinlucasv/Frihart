@@ -229,11 +229,15 @@ to Quad9's published addresses. The system resolver is opt-in
 (`network.doh_mode = system` or `network.dns_system_fallback`).
 Tor and I2P tabs do not use local DNS.
 
-The cookie jar is on disk (`0600`) and partitioned. The HTTP cache
-(`HttpCache`) is in memory only: circuit + container + first-party host
-+ URL. It is dropped on wipe, shred, and profile switch. Servo's Compat
-cache is separate and is still cleared every render. HSTS is not
-implemented.
+The cookie jar is on disk (`0600`) and partitioned by registrable
+domain, container, and circuit. A public suffix is not a cookie domain.
+Compat tabs keep a second, in-memory jar per site (`SiteCookieJars`);
+it is not written to `cookies.json`, and it is dropped on wipe, shred,
+and profile switch. The HTTP cache (`HttpCache`) is in memory only:
+circuit + container + exact first-party host + URL. It is dropped on
+wipe, shred, and profile switch. Servo's Compat storage and HTTP cache
+are separate and are still cleared every render; cookies for that one
+site are copied back into `SiteCookieJars`. HSTS is not implemented.
 
 ### `frihart-platform`
 

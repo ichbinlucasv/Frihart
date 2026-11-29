@@ -27,7 +27,7 @@ threats are:
 | --- | --- |
 | Malicious profile files | Strict parsers, no `unwrap` on disk data, lockfile, 0600 |
 | Hostile HTML | Rust parser, no panic on junk, subset only |
-| Cookie scope | `Domain` must be this host or a dotted parent, checked again on send; no `Domain` stays host-only; `Path` is a segment prefix |
+| Cookie scope | `Domain` must be this host or a dotted parent, and must not be a public suffix (`com`, `co.uk`, `github.io`). Checked on store and again on send, so a jar edited on disk cannot widen a suffix. No `Domain` stays host-only. `Path` is a segment prefix. The partition is the registrable domain (vendored Public Suffix List, MPL-2.0, that file only) plus container plus circuit. Compat jars are a separate in-memory map, cleared on wipe, reset, shred, and profile switch. Servo's process-global jar is emptied around each Compat render. Positive `Max-Age` and `Expires` are not enforced. `SameSite` is not stored |
 | Cache leak | In-memory HTTP cache, keyed by circuit + container + first party + URL. No disk. Personalized responses (`Cookie`, `Authorization`, `Set-Cookie`) are not stored. Tor, I2P, and clearnet do not share entries |
 | Symlink swap | Profile and download writes use `O_NOFOLLOW`. A symlink is unlinked, not followed. Reads of profile files refuse a symlink |
 | DNS rebinding | Quad9 answers that are not public addresses are refused. A DoH failure with system fallback on is held to the same filter. A mixed answer (one public address and one private) is not cached. `doh_mode = system` is the opt-in OS resolver and may return LAN addresses; those answers are not cached |
@@ -81,8 +81,10 @@ not allow `libsqlite3-sys` 0.39. `cookie` 0.16.2 (RUSTSEC-2026-0594)
 arrives through Servo's `webdriver` 0.54, which requires `cookie ^0.16`.
 There is no patched 0.16 release. The default build leaves the `servo`
 feature off, so neither library is linked until Compat is compiled.
-Frihart's own cookie jar does not use the `cookie` crate. The ignores
-come off when a Servo release allows the upgrades.
+Frihart's own cookie jar does not use the `cookie` crate. The Servo
+adapter, only when the `servo` feature is compiled, talks to Servo's
+embedder API through `cookie` 0.18.3, which is the patched release.
+The ignores come off when a Servo release allows the upgrades.
 
 Unmaintained-crate warnings (bincode, chrono, paste, rustybuzz,
 ttf-parser, the `unic-*` crates) have no fixed upgrade. `rustix` 1.1.6
