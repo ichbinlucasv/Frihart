@@ -37,12 +37,7 @@ impl WorkerPool {
                 self.by_key.insert(key, w);
                 out
             }
-            Err(_) => {
-                let mut out = execute(job);
-                out.detail = "worker failed; in-process fallback".into();
-                out.sandboxed = false;
-                out
-            }
+            Err(_) => on_worker_failure(job, this_exe_is_frihart()),
         }
     }
 
@@ -116,6 +111,40 @@ impl PersistentWorker {
     }
 }
 
+/// The browser binary does not lay a page out in the chrome process
+/// when its content worker fails. The HTML of that page stays out of
+/// the parser here. A test harness is not named `frihart`, and it has
+/// no sandboxed child to start, so it still lays the job out in process.
+fn on_worker_failure(job: &LayoutJob, frihart_bin: bool) -> LayoutOut {
+    if frihart_bin {
+        let mut out = execute(&LayoutJob {
+            html: "<p>Unavailable. The content process stopped. This page was not drawn in the browser process.</p>".into(),
+            extra_css: String::new(),
+            viewport_w: job.viewport_w,
+        });
+        out.title = "Unavailable".into();
+        out.sandboxed = false;
+        out.detail = "content worker failed; page was not laid out in the browser process".into();
+        out
+    } else {
+        let mut out = execute(job);
+        out.detail = "in-process; this executable is not the frihart browser".into();
+        out.sandboxed = false;
+        out
+    }
+}
+
+fn this_exe_is_frihart() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name == "frihart")
+        })
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 fn layout_isolated(job: &LayoutJob) -> LayoutOut {
     let mut pool = WorkerPool::default();
@@ -137,5 +166,21 @@ mod tests {
             viewport_w: 320.0,
         });
         assert!(out.display.find("hello").is_some());
+    }
+
+    #[test]
+    fn frihart_binary_does_not_lay_out_the_page_in_process() {
+        let job = LayoutJob {
+            html: "<p>SECRET-PAGE-MARKER</p>".into(),
+            extra_css: String::new(),
+            viewport_w: 320.0,
+        };
+        let out = on_worker_failure(&job, true);
+        assert!(out.display.find("SECRET-PAGE-MARKER").is_none());
+        assert!(!out.detail.contains("SECRET-PAGE-MARKER"));
+        assert!(out.display.find("Unavailable").is_some());
+        assert!(!out.sandboxed);
+        let laid_out = on_worker_failure(&job, false);
+        assert!(laid_out.display.find("SECRET-PAGE-MARKER").is_some());
     }
 }
