@@ -14,7 +14,7 @@ use frihart_engine::{EngineKind, TabMode, TabNetwork, default_tab_mode, select_e
 use frihart_engine_servo::ServoEngine;
 use frihart_gfx::DisplayList;
 use frihart_ipc::Supervisor;
-use frihart_net::{CookieJar, FetchMode, RustlsClient, SiteCookieJars};
+use frihart_net::{CookieJar, FetchMode, RustlsClient, SharedClearnetDns, SiteCookieJars};
 use frihart_pipeline::LayoutJob;
 use frihart_profile::Profile;
 use frihart_search::{by_id, primary, resolve};
@@ -165,12 +165,10 @@ impl Browser {
         let url_text = tab.url_display();
         let identity = Identity::load(&profile.root().join("autofill.toml")).unwrap_or_default();
         let enabled = profile.prefs().privacy.blocker;
-        let dns_mode = profile.prefs().network.doh_mode.clone();
-        let dns_url = profile.prefs().network.doh_url.clone();
-        let dns_fallback = profile.prefs().network.dns_system_fallback;
+        let dns = SharedClearnetDns::new(ClearnetDns::from_prefs(profile.prefs()));
         let mut servo = ServoEngine::default();
-        servo.set_clearnet_dns(&dns_mode, &dns_url, dns_fallback);
-        let client = RustlsClient::with_plan(ClearnetDns::from_prefs(profile.prefs()));
+        servo.share_dns(dns.clone());
+        let client = RustlsClient::sharing_plan(dns);
         let jar = if profile.is_ephemeral() || !profile.prefs().privacy.persist_cookies {
             CookieJar::default()
         } else {

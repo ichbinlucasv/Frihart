@@ -7,16 +7,22 @@
 //!
 //! The Quad9 connection is pinned to Quad9's published addresses. The name
 //! `dns.quad9.net` is not resolved through the operating system.
+//!
+//! Successful DoH answers are kept in [`crate::dns_cache::DnsCache`]:
+//! memory only, public addresses only, keyed by the DoH URL and the
+//! ASCII name, for the smallest record TTL and never longer than five
+//! minutes. A TTL of zero is not kept. System-resolver answers are not
+//! kept. Tor and I2P never read the cache.
 
 use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
-#[cfg(test)]
-use std::sync::Mutex;
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, SystemTime};
 
 pub use frihart_config::ClearnetDns;
 use frihart_config::QUAD9_DOH_URL;
+
+use crate::dns_cache::DnsCache;
 
 use crate::{HostClass, classify_ip};
 
@@ -81,15 +87,26 @@ impl DnsError {
 
 /// Shared plan. The clearnet client and the Compat proxy read the same one
 /// when the user changes settings.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SharedClearnetDns {
     inner: Arc<RwLock<ClearnetDns>>,
+    cache: Arc<Mutex<DnsCache>>,
+}
+
+impl std::fmt::Debug for SharedClearnetDns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedClearnetDns")
+            .field("plan", &self.get())
+            .field("dns_cache", &self.dns_cache_len())
+            .finish()
+    }
 }
 
 impl SharedClearnetDns {
     pub fn new(plan: ClearnetDns) -> Self {
         Self {
             inner: Arc::new(RwLock::new(plan)),
+            cache: Arc::new(Mutex::new(DnsCache::new())),
         }
     }
 
@@ -101,8 +118,79 @@ impl SharedClearnetDns {
         self.inner.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Replace the plan. An unchanged plan keeps the cache. A different
+    /// resolver drops it, so the new plan cannot replay the old answers.
     pub fn set(&self, plan: ClearnetDns) {
-        *self.inner.write().unwrap_or_else(|e| e.into_inner()) = plan;
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if *guard == plan {
+            return;
+        }
+        *guard = plan;
+        drop(guard);
+        self.clear_dns_cache();
+    }
+
+    /// Drop every cached answer. Wipe, shred, and a profile switch call
+    /// this (through the HTTP client) so the next profile cannot reuse it.
+    pub fn clear_dns_cache(&self) {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    pub fn dns_cache_len(&self) -> usize {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Resolve `host` for a clearnet tab, using the in-memory DoH cache.
+    pub(crate) fn resolve(
+        &self,
+        host: &str,
+        port: u16,
+        exchange: &dyn DnsExchange,
+    ) -> Result<Vec<SocketAddr>, DnsError> {
+        resolve_clearnet(
+            &self.get(),
+            host,
+            port,
+            exchange,
+            Some(self),
+            SystemTime::now(),
+        )
+    }
+}
+
+/// What a clearnet lookup may remember. The system resolver is not a
+/// caller: its answers are not stored.
+pub(crate) trait ClearnetDnsCache {
+    fn lookup(
+        &self,
+        doh_url: &str,
+        name: &str,
+        port: u16,
+        now: SystemTime,
+    ) -> Option<Vec<SocketAddr>>;
+
+    fn store(&self, doh_url: &str, name: &str, ips: &[IpAddr], ttl_secs: u32, now: SystemTime);
+}
+
+impl ClearnetDnsCache for SharedClearnetDns {
+    fn lookup(
+        &self,
+        doh_url: &str,
+        name: &str,
+        port: u16,
+        now: SystemTime,
+    ) -> Option<Vec<SocketAddr>> {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(doh_url, name, port, now)
+    }
+
+    fn store(&self, doh_url: &str, name: &str, ips: &[IpAddr], ttl_secs: u32, now: SystemTime) {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .store(doh_url, name, ips, ttl_secs, now);
     }
 }
 
@@ -123,7 +211,7 @@ pub(crate) fn resolve_in_scope(
 ) -> Result<Vec<SocketAddr>, DnsError> {
     match scope {
         DnsScope::HiddenCircuit => Err(DnsError::NoLocalDns),
-        DnsScope::Clearnet => resolve_clearnet(plan, host, port, exchange),
+        DnsScope::Clearnet => resolve_clearnet(plan, host, port, exchange, None, SystemTime::now()),
     }
 }
 
@@ -132,6 +220,8 @@ pub(crate) fn resolve_clearnet(
     host: &str,
     port: u16,
     exchange: &dyn DnsExchange,
+    cache: Option<&dyn ClearnetDnsCache>,
+    now: SystemTime,
 ) -> Result<Vec<SocketAddr>, DnsError> {
     if port == 0 {
         return Err(DnsError::BadName);
@@ -159,7 +249,7 @@ pub(crate) fn resolve_clearnet(
         ClearnetDns::Doh {
             url,
             system_fallback,
-        } => resolve_doh(url, *system_fallback, &ascii, port, exchange),
+        } => resolve_doh(url, *system_fallback, &ascii, port, exchange, cache, now),
     }
 }
 
@@ -169,6 +259,8 @@ fn resolve_doh(
     name: &str,
     port: u16,
     exchange: &dyn DnsExchange,
+    cache: Option<&dyn ClearnetDnsCache>,
+    now: SystemTime,
 ) -> Result<Vec<SocketAddr>, DnsError> {
     if is_special_use(name) {
         return Err(DnsError::SpecialUse);
@@ -180,8 +272,23 @@ fn resolve_doh(
             Err(DnsError::BadUrl)
         };
     }
+    if let Some(cache) = cache
+        && let Some(hit) = cache.lookup(url, name, port, now)
+    {
+        return Ok(hit);
+    }
     match doh_addresses(exchange, url, name) {
-        Ok(ips) => public_sockets(&ips, port),
+        Ok((ips, ttl)) => {
+            let sockets = public_sockets(&ips, port)?;
+            // A mixed answer still returns the public addresses, but it
+            // is not stored: the private sibling is the rebinding signal.
+            let mixed = ips.iter().any(|ip| classify_ip(*ip) != HostClass::Public);
+            if !mixed && let (Some(cache), Some(ttl)) = (cache, ttl) {
+                let public: Vec<IpAddr> = sockets.iter().map(|addr| addr.ip()).collect();
+                cache.store(url, name, &public, ttl, now);
+            }
+            Ok(sockets)
+        }
         Err(DnsError::Transport) if system_fallback => {
             // The OS answer is not trusted just because DoH failed. A blocked
             // Quad9 plus a hostile resolver is how a name is rebound onto
@@ -217,19 +324,30 @@ fn public_sockets(ips: &[IpAddr], port: u16) -> Result<Vec<SocketAddr>, DnsError
     }
 }
 
+#[derive(Debug)]
+struct ParsedAnswers {
+    ips: Vec<IpAddr>,
+    /// Smallest TTL among the address records in this message.
+    ttl: Option<u32>,
+}
+
 fn doh_addresses(
     exchange: &dyn DnsExchange,
     url: &str,
     name: &str,
-) -> Result<Vec<IpAddr>, DnsError> {
+) -> Result<(Vec<IpAddr>, Option<u32>), DnsError> {
     let mut ips = Vec::new();
+    let mut ttl: Option<u32> = None;
     let mut saw_reply = false;
     let mut saw_refused = false;
     for qtype in [QTYPE_A, QTYPE_AAAA] {
         match one_query(exchange, url, name, qtype) {
             Ok(found) => {
                 saw_reply = true;
-                ips.extend(found);
+                if let Some(record_ttl) = found.ttl {
+                    ttl = Some(ttl.map_or(record_ttl, |cur| cur.min(record_ttl)));
+                }
+                ips.extend(found.ips);
             }
             Err(DnsError::Refused) => saw_refused = true,
             Err(DnsError::Transport) => {}
@@ -237,7 +355,7 @@ fn doh_addresses(
         }
     }
     if saw_reply {
-        Ok(ips)
+        Ok((ips, ttl))
     } else if saw_refused {
         Err(DnsError::Refused)
     } else {
@@ -250,7 +368,7 @@ fn one_query(
     url: &str,
     name: &str,
     qtype: u16,
-) -> Result<Vec<IpAddr>, DnsError> {
+) -> Result<ParsedAnswers, DnsError> {
     let id = random_id()?;
     let query = encode_query(name, qtype, id)?;
     let body = exchange.doh(url, &query).map_err(|_| DnsError::Transport)?;
@@ -282,7 +400,7 @@ fn encode_query(name: &str, qtype: u16, id: u16) -> Result<Vec<u8>, DnsError> {
     Ok(msg)
 }
 
-fn parse_answers(msg: &[u8], expected_id: u16) -> Result<Vec<IpAddr>, DnsError> {
+fn parse_answers(msg: &[u8], expected_id: u16) -> Result<ParsedAnswers, DnsError> {
     if msg.len() < 12 {
         return Err(DnsError::Transport);
     }
@@ -296,7 +414,10 @@ fn parse_answers(msg: &[u8], expected_id: u16) -> Result<Vec<IpAddr>, DnsError> 
     }
     let rcode = flags & 0x000F;
     if rcode == 3 {
-        return Ok(Vec::new());
+        return Ok(ParsedAnswers {
+            ips: Vec::new(),
+            ttl: None,
+        });
     }
     if rcode != 0 {
         return Err(DnsError::Refused);
@@ -312,6 +433,7 @@ fn parse_answers(msg: &[u8], expected_id: u16) -> Result<Vec<IpAddr>, DnsError> 
         }
     }
     let mut ips = Vec::new();
+    let mut ttl: Option<u32> = None;
     for _ in 0..answers {
         pos = skip_name(msg, pos)?;
         if pos + 10 > msg.len() {
@@ -319,26 +441,34 @@ fn parse_answers(msg: &[u8], expected_id: u16) -> Result<Vec<IpAddr>, DnsError> 
         }
         let typ = u16::from_be_bytes([msg[pos], msg[pos + 1]]);
         let class = u16::from_be_bytes([msg[pos + 2], msg[pos + 3]]);
+        let record_ttl =
+            u32::from_be_bytes([msg[pos + 4], msg[pos + 5], msg[pos + 6], msg[pos + 7]]);
         let rdlen = u16::from_be_bytes([msg[pos + 8], msg[pos + 9]]) as usize;
         pos += 10;
         if pos + rdlen > msg.len() {
             return Err(DnsError::Transport);
         }
-        if class == 1 && typ == QTYPE_A && rdlen == 4 {
-            ips.push(IpAddr::V4(Ipv4Addr::new(
+        let address = if class == 1 && typ == QTYPE_A && rdlen == 4 {
+            Some(IpAddr::V4(Ipv4Addr::new(
                 msg[pos],
                 msg[pos + 1],
                 msg[pos + 2],
                 msg[pos + 3],
-            )));
+            )))
         } else if class == 1 && typ == QTYPE_AAAA && rdlen == 16 {
             let mut oct = [0u8; 16];
             oct.copy_from_slice(&msg[pos..pos + 16]);
-            ips.push(IpAddr::V6(Ipv6Addr::from(oct)));
+            Some(IpAddr::V6(Ipv6Addr::from(oct)))
+        } else {
+            None
+        };
+        if let Some(ip) = address {
+            ips.push(ip);
+            ttl = Some(ttl.map_or(record_ttl, |cur| cur.min(record_ttl)));
         }
         pos += rdlen;
     }
-    Ok(ips)
+    Ok(ParsedAnswers { ips, ttl })
 }
 
 fn skip_name(msg: &[u8], mut pos: usize) -> Result<usize, DnsError> {
@@ -465,18 +595,22 @@ impl ureq::Resolver for PlanResolver {
     fn resolve(&self, netloc: &str) -> io::Result<Vec<SocketAddr>> {
         let (host, port) = split_netloc(netloc)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "bad address"))?;
-        resolve_clearnet(&self.plan.get(), host, port, self.exchange.as_ref()).map_err(|e| {
-            let kind = match e {
-                DnsError::Hidden | DnsError::SpecialUse | DnsError::Private => {
-                    io::ErrorKind::PermissionDenied
-                }
-                #[cfg(test)]
-                DnsError::NoLocalDns => io::ErrorKind::PermissionDenied,
-                DnsError::BadName | DnsError::BadUrl => io::ErrorKind::InvalidInput,
-                DnsError::Empty | DnsError::Refused | DnsError::Transport => io::ErrorKind::Other,
-            };
-            io::Error::new(kind, e.as_str())
-        })
+        self.plan
+            .resolve(host, port, self.exchange.as_ref())
+            .map_err(|e| {
+                let kind = match e {
+                    DnsError::Hidden | DnsError::SpecialUse | DnsError::Private => {
+                        io::ErrorKind::PermissionDenied
+                    }
+                    #[cfg(test)]
+                    DnsError::NoLocalDns => io::ErrorKind::PermissionDenied,
+                    DnsError::BadName | DnsError::BadUrl => io::ErrorKind::InvalidInput,
+                    DnsError::Empty | DnsError::Refused | DnsError::Transport => {
+                        io::ErrorKind::Other
+                    }
+                };
+                io::Error::new(kind, e.as_str())
+            })
     }
 }
 
@@ -585,6 +719,7 @@ fn lookup_public_via_quad9(agent: &ureq::Agent, host: &str) -> Result<Vec<IpAddr
         if let Ok(found) = parse_answers(&body, id) {
             ips.extend(
                 found
+                    .ips
                     .into_iter()
                     .filter(|ip| classify_ip(*ip) == HostClass::Public),
             );
@@ -653,6 +788,7 @@ struct ScriptInner {
     ips: Mutex<Vec<IpAddr>>,
     system_fail: Mutex<bool>,
     system_addrs: Mutex<Vec<SocketAddr>>,
+    ttl: Mutex<u32>,
 }
 
 #[cfg(test)]
@@ -670,8 +806,14 @@ impl ScriptedExchange {
                     IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
                     0,
                 )]),
+                ttl: Mutex::new(60),
             }),
         }
+    }
+
+    pub(crate) fn with_ttl(self, ttl: u32) -> Self {
+        *self.inner.ttl.lock().unwrap_or_else(|e| e.into_inner()) = ttl;
+        self
     }
 
     pub(crate) fn answering(ips: Vec<IpAddr>) -> Self {
@@ -739,7 +881,8 @@ impl DnsExchange for ScriptedExchange {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        Ok(response_for(query, rcode, &ips))
+        let ttl = *self.inner.ttl.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(response_for(query, rcode, &ips, ttl))
     }
 
     fn system(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, ()> {
@@ -768,7 +911,7 @@ impl DnsExchange for ScriptedExchange {
 }
 
 #[cfg(test)]
-fn response_for(query: &[u8], rcode: u16, ips: &[IpAddr]) -> Vec<u8> {
+fn response_for(query: &[u8], rcode: u16, ips: &[IpAddr], ttl: u32) -> Vec<u8> {
     let mut msg = query.to_vec();
     let flags = 0x8000 | (rcode & 0x000F);
     msg[2] = (flags >> 8) as u8;
@@ -791,7 +934,7 @@ fn response_for(query: &[u8], rcode: u16, ips: &[IpAddr]) -> Vec<u8> {
         };
         msg.extend_from_slice(&typ.to_be_bytes());
         msg.extend_from_slice(&1u16.to_be_bytes());
-        msg.extend_from_slice(&60u32.to_be_bytes());
+        msg.extend_from_slice(&ttl.to_be_bytes());
         let rdlen = u16::try_from(rdata.len()).unwrap_or(0);
         msg.extend_from_slice(&rdlen.to_be_bytes());
         msg.extend_from_slice(&rdata);
@@ -801,6 +944,8 @@ fn response_for(query: &[u8], rcode: u16, ips: &[IpAddr]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
     use frihart_config::{QUAD9_DNS_V4, QUAD9_DOH_URL};
 
@@ -1039,14 +1184,18 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
             IpAddr::V6("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()),
         ];
-        let msg = response_for(&query, 0, &ips);
-        assert_eq!(parse_answers(&msg, 0x1234).unwrap(), ips);
+        let msg = response_for(&query, 0, &ips, 60);
+        let parsed = parse_answers(&msg, 0x1234).unwrap();
+        assert_eq!(parsed.ips, ips);
+        assert_eq!(parsed.ttl, Some(60));
         assert_eq!(
             parse_answers(&msg, 0x1235).unwrap_err(),
             DnsError::Transport
         );
-        let nx = response_for(&query, 3, &ips);
-        assert!(parse_answers(&nx, 0x1234).unwrap().is_empty());
+        let nx = response_for(&query, 3, &ips, 60);
+        let nx_parsed = parse_answers(&nx, 0x1234).unwrap();
+        assert!(nx_parsed.ips.is_empty());
+        assert!(nx_parsed.ttl.is_none());
     }
 
     #[test]
@@ -1067,5 +1216,116 @@ mod tests {
         assert!(!shared.get().allows_system_resolver());
         shared.set(ClearnetDns::System);
         assert!(shared.get().allows_system_resolver());
+    }
+
+    fn public_ip() -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))
+    }
+
+    #[test]
+    fn a_second_lookup_does_not_ask_doh_again() {
+        let shared = SharedClearnetDns::quad9();
+        let ex = ScriptedExchange::answering(vec![public_ip()]);
+        let first = shared.resolve("example.com", 443, &ex).unwrap();
+        assert_eq!(first, vec!["93.184.216.34:443".parse().unwrap()]);
+        assert_eq!(ex.doh_calls().len(), 2);
+        let second = shared.resolve("example.com", 80, &ex).unwrap();
+        assert_eq!(second, vec!["93.184.216.34:80".parse().unwrap()]);
+        assert_eq!(ex.doh_calls().len(), 2);
+        assert_eq!(shared.dns_cache_len(), 1);
+        assert!(ex.system_calls().is_empty());
+    }
+
+    #[test]
+    fn zero_ttl_nxdomain_and_private_are_not_cached() {
+        let shared = SharedClearnetDns::quad9();
+        let zero = ScriptedExchange::answering(vec![public_ip()]).with_ttl(0);
+        shared.resolve("example.com", 443, &zero).unwrap();
+        let once = zero.doh_calls().len();
+        shared.resolve("example.com", 443, &zero).unwrap();
+        assert!(zero.doh_calls().len() > once);
+        assert_eq!(shared.dns_cache_len(), 0);
+
+        let nx = ScriptedExchange::nxdomain();
+        assert_eq!(
+            shared.resolve("missing.example", 443, &nx).unwrap_err(),
+            DnsError::Empty
+        );
+        let nx_once = nx.doh_calls().len();
+        assert!(shared.resolve("missing.example", 443, &nx).is_err());
+        assert!(nx.doh_calls().len() > nx_once);
+
+        let mixed =
+            ScriptedExchange::answering(vec![public_ip(), IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3))]);
+        let addrs = shared.resolve("rebind.example", 443, &mixed).unwrap();
+        assert_eq!(addrs, vec!["93.184.216.34:443".parse().unwrap()]);
+        let mixed_once = mixed.doh_calls().len();
+        shared.resolve("rebind.example", 443, &mixed).unwrap();
+        assert!(mixed.doh_calls().len() > mixed_once);
+        assert_eq!(shared.dns_cache_len(), 0);
+    }
+
+    #[test]
+    fn system_answers_and_fallback_are_not_cached() {
+        let shared = SharedClearnetDns::quad9();
+        let ex = ScriptedExchange::answering(vec![public_ip()]);
+        shared.resolve("example.com", 443, &ex).unwrap();
+        assert_eq!(shared.dns_cache_len(), 1);
+        let doh_before = ex.doh_calls().len();
+        resolve_clearnet(
+            &ClearnetDns::System,
+            "example.com",
+            443,
+            &ex,
+            Some(&shared),
+            SystemTime::now(),
+        )
+        .unwrap();
+        assert_eq!(ex.doh_calls().len(), doh_before);
+        assert_eq!(ex.system_calls(), vec!["example.com".to_string()]);
+
+        let fallback = ScriptedExchange::doh_fails();
+        let opted = ClearnetDns::Doh {
+            url: QUAD9_DOH_URL.into(),
+            system_fallback: true,
+        };
+        let opted_dns = SharedClearnetDns::new(opted);
+        opted_dns.resolve("example.com", 443, &fallback).unwrap();
+        let calls = fallback.system_calls().len();
+        opted_dns.resolve("example.com", 443, &fallback).unwrap();
+        assert_eq!(fallback.system_calls().len(), calls + 1);
+        assert_eq!(opted_dns.dns_cache_len(), 0);
+    }
+
+    #[test]
+    fn hidden_names_are_not_cached_and_a_plan_change_drops_answers() {
+        let shared = SharedClearnetDns::quad9();
+        let ex = ScriptedExchange::answering(vec![public_ip()]);
+        for name in ["www.example.onion", "zzz.i2p", "zzz.I2P."] {
+            let err = shared.resolve(name, 443, &ex).unwrap_err();
+            assert_eq!(err, DnsError::Hidden, "{name}");
+        }
+        assert!(ex.doh_calls().is_empty());
+        assert_eq!(shared.dns_cache_len(), 0);
+
+        shared.resolve("example.com", 443, &ex).unwrap();
+        assert_eq!(shared.dns_cache_len(), 1);
+        shared.set(ClearnetDns::quad9());
+        assert_eq!(shared.dns_cache_len(), 1);
+        shared.set(ClearnetDns::System);
+        assert_eq!(shared.dns_cache_len(), 0);
+        assert!(ex.system_calls().is_empty());
+    }
+
+    #[test]
+    fn idna_answers_are_cached_under_the_ascii_name() {
+        let shared = SharedClearnetDns::quad9();
+        let ex = ScriptedExchange::answering(vec![public_ip()]);
+        shared.resolve("räksmörgås.example", 443, &ex).unwrap();
+        let once = ex.doh_calls().len();
+        assert_eq!(once, 2);
+        shared.resolve("räksmörgås.example", 443, &ex).unwrap();
+        assert_eq!(ex.doh_calls().len(), once);
+        assert_eq!(shared.dns_cache_len(), 1);
     }
 }

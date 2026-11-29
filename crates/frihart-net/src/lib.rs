@@ -10,6 +10,7 @@ mod client;
 pub mod compat_proxy;
 mod cookie;
 mod dns;
+mod dns_cache;
 mod download;
 mod headers;
 mod http_cache;

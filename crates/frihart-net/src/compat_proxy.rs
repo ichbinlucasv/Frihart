@@ -29,7 +29,7 @@ use frihart_blocker::FilterEngine;
 use frihart_config::ClearnetDns;
 
 use crate::addr::{HostClass, classify_host, classify_ip};
-use crate::dns::{DnsError, DnsExchange, LiveExchange, SharedClearnetDns, resolve_clearnet};
+use crate::dns::{DnsError, DnsExchange, LiveExchange, SharedClearnetDns};
 
 /// Largest request head accepted, in bytes.
 pub const MAX_HEAD_BYTES: usize = 8 * 1024;
@@ -190,22 +190,20 @@ impl CompatPolicy {
     /// A private answer is dropped (DNS rebinding). The system resolver runs
     /// only when the plan says the user opted in.
     pub fn resolve(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, &'static str> {
-        let plan = self.dns.get();
-        let addrs =
-            resolve_clearnet(&plan, host, port, self.exchange.as_ref()).map_err(
-                |err| match err {
-                    DnsError::Hidden => "hidden name refused before DNS",
-                    DnsError::Private => "name resolves to a private or loopback address",
-                    DnsError::Empty => "DNS lookup returned nothing",
-                    DnsError::SpecialUse => "special-use name refused before DNS",
-                    DnsError::BadName
-                    | DnsError::BadUrl
-                    | DnsError::Refused
-                    | DnsError::Transport => "DNS lookup failed",
-                    #[cfg(test)]
-                    DnsError::NoLocalDns => "DNS lookup failed",
-                },
-            )?;
+        let addrs = self
+            .dns
+            .resolve(host, port, self.exchange.as_ref())
+            .map_err(|err| match err {
+                DnsError::Hidden => "hidden name refused before DNS",
+                DnsError::Private => "name resolves to a private or loopback address",
+                DnsError::Empty => "DNS lookup returned nothing",
+                DnsError::SpecialUse => "special-use name refused before DNS",
+                DnsError::BadName | DnsError::BadUrl | DnsError::Refused | DnsError::Transport => {
+                    "DNS lookup failed"
+                }
+                #[cfg(test)]
+                DnsError::NoLocalDns => "DNS lookup failed",
+            })?;
         if !self.allow_private
             && addrs
                 .iter()

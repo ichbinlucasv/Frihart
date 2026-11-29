@@ -116,7 +116,12 @@ impl RustlsClient {
     /// Clearnet agent using `plan`. Tor and I2P fetches build a separate
     /// agent that refuses every name and sends it to SOCKS.
     pub fn with_plan(plan: ClearnetDns) -> Self {
-        let plan = SharedClearnetDns::new(plan);
+        Self::sharing_plan(SharedClearnetDns::new(plan))
+    }
+
+    /// Clearnet agent that shares `plan`, including its DNS cache, with
+    /// the Compat proxy.
+    pub fn sharing_plan(plan: SharedClearnetDns) -> Self {
         let resolver = PlanResolver {
             plan: plan.clone(),
             exchange: Arc::new(LiveExchange::new()),
@@ -143,13 +148,15 @@ impl RustlsClient {
         self.plan.set(plan);
     }
 
-    /// Drop every cached response. Wipe, shred, and a profile switch
-    /// call this so the next profile cannot replay the previous one.
+    /// Drop every cached response and every cached DNS answer. Wipe,
+    /// shred, and a profile switch call this so the next profile cannot
+    /// replay the previous one.
     pub fn clear_cache(&self) {
         self.cache
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .clear();
+        self.plan.clear_dns_cache();
     }
 
     pub fn cache_len(&self) -> usize {
@@ -442,9 +449,11 @@ pub fn content_type(resp: &Response) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dns::ScriptedExchange;
     use frihart_blocker::FilterEngine;
     use frihart_config::Prefs;
     use frihart_privacy::Policy;
+    use std::net::{IpAddr, Ipv4Addr};
     use url::Url;
 
     #[test]
@@ -454,6 +463,18 @@ mod tests {
         assert!(!client.plan().allows_system_resolver());
         client.set_plan(frihart_config::ClearnetDns::System);
         assert!(client.plan().allows_system_resolver());
+    }
+
+    #[test]
+    fn clear_cache_drops_dns_answers() {
+        let shared = SharedClearnetDns::quad9();
+        let ex = ScriptedExchange::answering(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]);
+        shared.resolve("example.com", 443, &ex).unwrap();
+        assert_eq!(shared.dns_cache_len(), 1);
+        let client = RustlsClient::sharing_plan(shared.clone());
+        client.clear_cache();
+        assert_eq!(shared.dns_cache_len(), 0);
+        assert_eq!(client.cache_len(), 0);
     }
 
     #[test]

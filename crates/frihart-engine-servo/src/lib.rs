@@ -87,7 +87,9 @@ impl ServoEngine {
     }
 
     /// Clearnet DNS for the Compat proxy. No effect until this build
-    /// includes Servo. Tor and I2P tabs never reach that proxy.
+    /// includes Servo, and no effect after the proxy has already been
+    /// started on a different handle. Tor and I2P tabs never reach that
+    /// proxy.
     pub fn set_clearnet_dns(&mut self, mode: &str, url: &str, system_fallback: bool) {
         #[cfg(feature = "servo")]
         {
@@ -101,6 +103,20 @@ impl ServoEngine {
         #[cfg(not(feature = "servo"))]
         {
             let _ = (mode, url, system_fallback);
+        }
+    }
+
+    /// Use the browser's clearnet DNS handle, so the Compat proxy and
+    /// the own-engine client share one in-memory cache and one plan.
+    /// Call this before the first Compat render.
+    pub fn share_dns(&mut self, dns: frihart_net::SharedClearnetDns) {
+        #[cfg(feature = "servo")]
+        {
+            self.dns = dns;
+        }
+        #[cfg(not(feature = "servo"))]
+        {
+            let _ = dns;
         }
     }
 
