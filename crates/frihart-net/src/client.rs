@@ -344,9 +344,22 @@ impl HttpClient for RustlsClient {
             apply_identity_headers(&mut request, policy, circuit);
             let third =
                 !crate::public_suffix::same_site(&origin_host, current.host_str().unwrap_or(""));
-            if let Some(cookie) =
-                jar.header_for(&current, &origin_host, container, circuit, policy, third)
-            {
+            let send = crate::cookie::CookieSend::for_navigation(
+                &request.method,
+                request.top_level,
+                request.initiator.as_deref(),
+                current.host_str().unwrap_or(""),
+                SystemTime::now(),
+            );
+            if let Some(cookie) = jar.header_for_send(
+                &current,
+                &origin_host,
+                container,
+                circuit,
+                policy,
+                third,
+                send,
+            ) {
                 request.headers.push(("Cookie".into(), cookie));
             }
             if let Some(hit) = self.cached(&partition, &request) {

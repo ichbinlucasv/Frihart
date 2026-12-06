@@ -519,8 +519,9 @@ fn parse_delta(value: &str) -> Option<u64> {
 }
 
 /// IMF-fixdate only (`Sun, 06 Nov 1994 08:49:37 GMT`). Other shapes
-/// are treated as already expired.
-fn parse_http_date(value: &str) -> Option<SystemTime> {
+/// are not a date. The HTTP cache treats that as already expired.
+/// The cookie jar treats it as an absent `Expires` attribute.
+pub(crate) fn parse_http_date(value: &str) -> Option<SystemTime> {
     let rest = value.split_once(',')?.1.trim();
     let mut parts = rest.split_whitespace();
     let day: u32 = parts.next()?.parse().ok()?;

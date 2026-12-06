@@ -378,13 +378,39 @@ fn servo_cookie(seed: &ServoCookieSeed) -> Cookie<'static> {
     if seed.http_only {
         built = built.http_only(true);
     }
+    if let Some(exp) = seed.expires_at.and_then(|secs| i64::try_from(secs).ok())
+        && let Ok(when) = cookie::time::OffsetDateTime::from_unix_timestamp(exp)
+    {
+        built = built.expires(cookie::Expiration::DateTime(when));
+    } else {
+        built = built.expires(cookie::Expiration::Session);
+    }
+    let site = match seed.same_site.as_str() {
+        "strict" => cookie::SameSite::Strict,
+        "none" => cookie::SameSite::None,
+        _ => cookie::SameSite::Lax,
+    };
+    built = built.same_site(site);
     built.build()
 }
 
 fn imported_cookie(cookie: &Cookie<'_>, url_host: &str) -> ImportedCookie {
-    let expired = match cookie.expires() {
-        Some(cookie::Expiration::DateTime(when)) => when <= cookie::time::OffsetDateTime::now_utc(),
-        Some(cookie::Expiration::Session) | None => false,
+    let now = cookie::time::OffsetDateTime::now_utc();
+    let (expired, persistent, expires_at) = match cookie.expires() {
+        Some(cookie::Expiration::DateTime(when)) => {
+            let exp = when.unix_timestamp();
+            if exp <= now.unix_timestamp() {
+                (true, true, None)
+            } else {
+                (false, true, u64::try_from(exp).ok())
+            }
+        }
+        Some(cookie::Expiration::Session) | None => (false, false, None),
+    };
+    let same_site = match cookie.same_site() {
+        Some(cookie::SameSite::Strict) => "strict",
+        Some(cookie::SameSite::None) => "none",
+        Some(cookie::SameSite::Lax) | None => "lax",
     };
     ImportedCookie {
         name: cookie.name().to_string(),
@@ -397,5 +423,8 @@ fn imported_cookie(cookie: &Cookie<'_>, url_host: &str) -> ImportedCookie {
         http_only: cookie.http_only().unwrap_or(false),
         expired,
         url_host: url_host.to_string(),
+        expires_at,
+        same_site: same_site.to_string(),
+        persistent,
     }
 }

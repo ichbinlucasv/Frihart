@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -19,6 +20,18 @@ const MAX_COOKIES_PER_PARTITION: usize = 100;
 /// Name plus value. RFC 6265's recommended limit; longer pairs are dropped.
 const MAX_COOKIE_PAIR: usize = 4096;
 
+/// Longest a cookie may live. Chrome and Firefox cap persistent cookies
+/// at 400 days; a longer `Max-Age` or `Expires` is clamped, not kept.
+const MAX_COOKIE_SECS: u64 = 400 * 24 * 60 * 60;
+
+fn default_persistent() -> bool {
+    true
+}
+
+fn default_same_site() -> String {
+    "lax".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCookie {
     pub name: String,
@@ -37,6 +50,62 @@ pub struct StoredCookie {
     /// wider match (the stored domain and its subdomains).
     #[serde(default)]
     pub host_only: bool,
+    /// Unix seconds when the cookie stops being sent. `None` with
+    /// `persistent: true` is a jar written before lifetimes existed: it
+    /// stays until the site replaces it or the user wipes. `None` with
+    /// `persistent: false` is a session cookie.
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+    /// Written to `cookies.json`. Session cookies are false and are left
+    /// out of the file. Missing in old jars means true, so those cookies
+    /// are not thrown away on the first load.
+    #[serde(default = "default_persistent")]
+    pub persistent: bool,
+    /// `strict`, `lax`, or `none`. Missing means `lax` (the default when
+    /// a site omits `SameSite`). Any other word is also `lax`.
+    #[serde(default = "default_same_site")]
+    pub same_site: String,
+}
+
+/// Whether a request may carry a cookie, for `SameSite`.
+///
+/// `cross_site` is the registrable domain of the page that started the
+/// navigation compared with the host being requested. The address bar
+/// has no page, so it is not cross-site. `safe_method` is GET or HEAD.
+/// A cross-site POST or a cross-site subresource does not receive `Lax`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CookieSend {
+    pub cross_site: bool,
+    pub safe_method: bool,
+    pub top_level: bool,
+    pub now: SystemTime,
+}
+
+impl CookieSend {
+    /// Classify one request. An empty initiator is the address bar.
+    pub fn for_navigation(
+        method: &str,
+        top_level: bool,
+        initiator_host: Option<&str>,
+        request_host: &str,
+        now: SystemTime,
+    ) -> Self {
+        let cross_site = match initiator_host.map(str::trim).filter(|h| !h.is_empty()) {
+            Some(from) => !same_site(host_key(from), host_key(request_host)),
+            None => false,
+        };
+        let safe_method = method.eq_ignore_ascii_case("get") || method.eq_ignore_ascii_case("head");
+        Self {
+            cross_site,
+            safe_method,
+            top_level,
+            now,
+        }
+    }
+}
+
+fn host_key(host: &str) -> &str {
+    host.trim().trim_end_matches('.')
 }
 
 #[derive(Debug, Clone, Default)]
@@ -53,11 +122,19 @@ impl CookieJar {
         // Jars written when the partition was the exact host now key by
         // the registrable domain. A public suffix stays the raw host, so
         // `Domain=com` does not become a shared partition.
+        let now = unix_secs(SystemTime::now());
         for cookie in &mut cookies {
             cookie.partition_host = cookie_partition_key(&cookie.partition_host);
+            cookie.same_site = canonical_same_site(&cookie.same_site).to_string();
         }
         let mut jar = Self::default();
         for cookie in cookies {
+            // Session cookies are not in the file. A `persistent: false`
+            // line, an expiry that has passed, or a prefix the cookie
+            // does not satisfy is dropped rather than sent.
+            if !cookie.persistent || !cookie_current(&cookie, now) || !cookie_shape_ok(&cookie) {
+                continue;
+            }
             jar.cookies.retain(|kept| !same_slot(kept, &cookie));
             jar.cookies.push(cookie);
         }
@@ -65,7 +142,15 @@ impl CookieJar {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let text = serde_json::to_string(&self.cookies).unwrap_or_else(|_| "[]".into());
+        let now = unix_secs(SystemTime::now());
+        let keep: Vec<&StoredCookie> = self
+            .cookies
+            .iter()
+            .filter(|cookie| {
+                cookie.persistent && cookie_current(cookie, now) && cookie_shape_ok(cookie)
+            })
+            .collect();
+        let text = serde_json::to_string(&keep).unwrap_or_else(|_| "[]".into());
         write_private_str(path, &text)
     }
 
@@ -92,13 +177,38 @@ impl CookieJar {
         policy: &Policy,
         third_party: bool,
     ) -> bool {
+        self.store_at(
+            set_cookie,
+            request_url,
+            first_party,
+            container,
+            circuit,
+            policy,
+            third_party,
+            SystemTime::now(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_at(
+        &mut self,
+        set_cookie: &str,
+        request_url: &Url,
+        first_party: &str,
+        container: ContainerId,
+        circuit: CircuitKind,
+        policy: &Policy,
+        third_party: bool,
+        now: SystemTime,
+    ) -> bool {
+        self.evict_expired(now);
         if !policy
             .decide(ResourceKind::CookieWrite { third_party })
             .allowed()
         {
             return false;
         }
-        let Some(parsed) = parse_set_cookie(set_cookie, request_url) else {
+        let Some(parsed) = parse_set_cookie(set_cookie, request_url, now) else {
             return false;
         };
         if parsed.secure && request_url.scheme() != "https" {
@@ -115,6 +225,9 @@ impl CookieJar {
             partition_host: cookie_partition_key(first_party),
             container: container.0,
             circuit: circuit.slug().into(),
+            expires_at: parsed.expires_at,
+            persistent: parsed.persistent,
+            same_site: parsed.same_site,
         };
         if parsed.delete {
             let before = self.cookies.len();
@@ -151,6 +264,29 @@ impl CookieJar {
         policy: &Policy,
         third_party: bool,
     ) -> Option<String> {
+        let host = url.host_str().unwrap_or("");
+        self.header_for_send(
+            url,
+            first_party,
+            container,
+            circuit,
+            policy,
+            third_party,
+            CookieSend::for_navigation("GET", true, None, host, SystemTime::now()),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn header_for_send(
+        &self,
+        url: &Url,
+        first_party: &str,
+        container: ContainerId,
+        circuit: CircuitKind,
+        policy: &Policy,
+        third_party: bool,
+        send: CookieSend,
+    ) -> Option<String> {
         if !policy
             .decide(ResourceKind::CookieRead { third_party })
             .allowed()
@@ -164,6 +300,7 @@ impl CookieJar {
         if part.is_empty() {
             return None;
         }
+        let now = unix_secs(send.now);
         let mut pairs = Vec::new();
         for c in &self.cookies {
             if c.container != container.0 {
@@ -173,6 +310,12 @@ impl CookieJar {
                 continue;
             }
             if c.partition_host != part {
+                continue;
+            }
+            if !cookie_current(c, now) || !cookie_shape_ok(c) {
+                continue;
+            }
+            if !same_site_allows(site_policy(&c.same_site), &send) {
                 continue;
             }
             if c.secure && !https {
@@ -197,6 +340,11 @@ impl CookieJar {
             Some(pairs.join("; "))
         }
     }
+
+    fn evict_expired(&mut self, now: SystemTime) {
+        let now = unix_secs(now);
+        self.cookies.retain(|cookie| cookie_current(cookie, now));
+    }
 }
 
 fn same_slot(a: &StoredCookie, b: &StoredCookie) -> bool {
@@ -218,9 +366,12 @@ struct ParsedCookie {
     http_only: bool,
     host_only: bool,
     delete: bool,
+    persistent: bool,
+    expires_at: Option<u64>,
+    same_site: String,
 }
 
-fn parse_set_cookie(header: &str, request_url: &Url) -> Option<ParsedCookie> {
+fn parse_set_cookie(header: &str, request_url: &Url, now: SystemTime) -> Option<ParsedCookie> {
     let mut parts = header.split(';');
     let nv = parts.next()?.trim();
     let (name, value) = nv.split_once('=')?;
@@ -239,7 +390,12 @@ fn parse_set_cookie(header: &str, request_url: &Url) -> Option<ParsedCookie> {
         http_only: false,
         host_only: true,
         delete: false,
+        persistent: false,
+        expires_at: None,
+        same_site: "lax".into(),
     };
+    let mut max_age: Option<i64> = None;
+    let mut expires_at: Option<u64> = None;
     for attr in parts {
         let attr = attr.trim();
         let (k, v) = match attr.split_once('=') {
@@ -262,20 +418,162 @@ fn parse_set_cookie(header: &str, request_url: &Url) -> Option<ParsedCookie> {
             }
             "secure" => cookie.secure = true,
             "httponly" => cookie.http_only = true,
-            "max-age" if max_age_deletes(v) => {
-                cookie.delete = true;
+            "max-age" => {
+                if let Some(n) = parse_max_age(v) {
+                    max_age = Some(n);
+                }
             }
+            "expires" => {
+                if let Some(date) = crate::http_cache::parse_http_date(v) {
+                    expires_at = Some(unix_secs(date));
+                }
+            }
+            "samesite" => match v.to_ascii_lowercase().as_str() {
+                "strict" => cookie.same_site = "strict".into(),
+                "none" => cookie.same_site = "none".into(),
+                "lax" => cookie.same_site = "lax".into(),
+                _ => {}
+            },
             _ => {}
         }
+    }
+    let now_unix = unix_secs(now);
+    if let Some(n) = max_age {
+        if n <= 0 {
+            cookie.delete = true;
+        } else {
+            cookie.persistent = true;
+            let delta = u64::try_from(n).unwrap_or(u64::MAX);
+            cookie.expires_at = Some(clamp_expiry(now_unix, now_unix.saturating_add(delta)));
+        }
+    } else if let Some(exp) = expires_at {
+        if exp <= now_unix {
+            cookie.delete = true;
+        } else {
+            cookie.persistent = true;
+            cookie.expires_at = Some(clamp_expiry(now_unix, exp));
+        }
+    }
+    if !cookie.delete && !cookie_shape_ok_parts(&cookie) {
+        return None;
     }
     Some(cookie)
 }
 
-/// `Max-Age=0` and a negative age delete the cookie. Anything that is not
-/// an integer is ignored (the cookie is kept; Frihart does not guess an
-/// expiry from a date string).
-fn max_age_deletes(value: &str) -> bool {
-    value.trim().parse::<i64>().is_ok_and(|n| n <= 0)
+/// RFC 6265 delta-seconds. The first character must be a digit or `-`.
+/// A non-digit anywhere else ignores the attribute (`+60`, `60abc`).
+/// More than 18 digits is the extreme value, which the caller clamps.
+fn parse_max_age(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || !digits.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if digits.len() > 18 {
+        return Some(if neg { -1 } else { i64::MAX });
+    }
+    let n: u64 = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    if neg {
+        if n > i64::MAX as u64 {
+            Some(-1)
+        } else {
+            Some(-(n as i64))
+        }
+    } else if n > i64::MAX as u64 {
+        Some(i64::MAX)
+    } else {
+        Some(n as i64)
+    }
+}
+
+fn clamp_expiry(now: u64, exp: u64) -> u64 {
+    exp.min(now.saturating_add(MAX_COOKIE_SECS))
+}
+
+fn unix_secs(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cookie_current(cookie: &StoredCookie, now: u64) -> bool {
+    match cookie.expires_at {
+        Some(exp) => exp > now,
+        None => true,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SitePolicy {
+    Strict,
+    Lax,
+    None,
+}
+
+fn site_policy(value: &str) -> SitePolicy {
+    match canonical_same_site(value) {
+        "strict" => SitePolicy::Strict,
+        "none" => SitePolicy::None,
+        _ => SitePolicy::Lax,
+    }
+}
+
+fn canonical_same_site(value: &str) -> &'static str {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower == "strict" {
+        "strict"
+    } else if lower == "none" {
+        "none"
+    } else {
+        "lax"
+    }
+}
+
+fn same_site_allows(policy: SitePolicy, send: &CookieSend) -> bool {
+    match policy {
+        SitePolicy::None => true,
+        SitePolicy::Strict => !send.cross_site,
+        SitePolicy::Lax => !send.cross_site || (send.top_level && send.safe_method),
+    }
+}
+
+/// `__Host-` requires `Secure`, no `Domain`, and `Path=/`.
+/// `__Secure-` requires `Secure`. `SameSite=None` requires `Secure`.
+fn cookie_shape_ok(cookie: &StoredCookie) -> bool {
+    if cookie.name.starts_with("__Host-")
+        && (!cookie.secure || !cookie.host_only || cookie.path != "/")
+    {
+        return false;
+    }
+    if cookie.name.starts_with("__Secure-") && !cookie.secure {
+        return false;
+    }
+    if site_policy(&cookie.same_site) == SitePolicy::None && !cookie.secure {
+        return false;
+    }
+    cookie_pair_ok(&cookie.name, &cookie.value)
+}
+
+fn cookie_shape_ok_parts(cookie: &ParsedCookie) -> bool {
+    if cookie.name.starts_with("__Host-")
+        && (!cookie.secure || !cookie.host_only || cookie.path != "/")
+    {
+        return false;
+    }
+    if cookie.name.starts_with("__Secure-") && !cookie.secure {
+        return false;
+    }
+    if cookie.same_site == "none" && !cookie.secure {
+        return false;
+    }
+    true
 }
 
 /// `Domain` must be this host, or a dotted parent of it (`www.example.com`
@@ -332,6 +630,10 @@ pub struct ServoCookieSeed {
     pub path: String,
     pub secure: bool,
     pub http_only: bool,
+    /// `None` is a session cookie. A past time is not copied into Servo.
+    pub expires_at: Option<u64>,
+    /// `strict`, `lax`, or `none`.
+    pub same_site: String,
 }
 
 /// A cookie Servo reported for one URL after a Compat render.
@@ -348,6 +650,12 @@ pub struct ImportedCookie {
     pub http_only: bool,
     pub expired: bool,
     pub url_host: String,
+    /// `None` when Servo kept a session cookie, or when the date was past.
+    pub expires_at: Option<u64>,
+    /// `strict`, `lax`, or `none`.
+    pub same_site: String,
+    /// Set when Servo stored an absolute expiry still in the future.
+    pub persistent: bool,
 }
 
 /// Per-site cookie jars for Compat clearnet tabs (Campaign S M3).
@@ -404,6 +712,7 @@ impl SiteCookieJars {
             return Vec::new();
         };
         let mut out = Vec::new();
+        let now = unix_secs(SystemTime::now());
         for cookie in &jar.cookies {
             if out.len() >= MAX_COOKIES_PER_PARTITION {
                 break;
@@ -417,13 +726,13 @@ impl SiteCookieJars {
             if cookie.partition_host != site && !same_site(&cookie.partition_host, host) {
                 continue;
             }
+            if !cookie_current(cookie, now) || !cookie_shape_ok(cookie) {
+                continue;
+            }
             if hidden_net_host(&cookie.domain).is_some() {
                 continue;
             }
             if !cookie.host_only && is_public_suffix(&cookie.domain) {
-                continue;
-            }
-            if !cookie_pair_ok(&cookie.name, &cookie.value) {
                 continue;
             }
             let path = if cookie.path.starts_with('/') {
@@ -448,6 +757,8 @@ impl SiteCookieJars {
                 path,
                 secure: cookie.secure,
                 http_only: cookie.http_only,
+                expires_at: cookie.expires_at,
+                same_site: canonical_same_site(&cookie.same_site).to_string(),
             });
         }
         out
@@ -501,6 +812,26 @@ impl SiteCookieJars {
             if cookie.http_only {
                 line.push_str("; HttpOnly");
             }
+            let same_site = canonical_same_site(&cookie.same_site);
+            if cookie.persistent {
+                let Some(exp) = cookie.expires_at else {
+                    continue;
+                };
+                let now = unix_secs(SystemTime::now());
+                if exp <= now {
+                    continue;
+                }
+                line.push_str("; Max-Age=");
+                line.push_str(&(exp - now).to_string());
+            } else if cookie.expires_at.is_some() {
+                continue;
+            }
+            line.push_str("; SameSite=");
+            line.push_str(match same_site {
+                "strict" => "Strict",
+                "none" => "None",
+                _ => "Lax",
+            });
             let Ok(url) = Url::parse(&format!(
                 "https://{}/",
                 cookie.url_host.trim_end_matches('.')
@@ -563,6 +894,8 @@ pub fn servo_cookie_urls<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::*;
     use frihart_config::Prefs;
     use frihart_privacy::Policy;
@@ -979,6 +1312,9 @@ mod tests {
                 http_only: true,
                 expired: false,
                 url_host: "cdn.example.com".into(),
+                expires_at: None,
+                same_site: "lax".into(),
+                persistent: false,
             },
             ImportedCookie {
                 name: "track".into(),
@@ -989,6 +1325,9 @@ mod tests {
                 http_only: false,
                 expired: false,
                 url_host: "www.bank.co.uk".into(),
+                expires_at: None,
+                same_site: "lax".into(),
+                persistent: false,
             },
             ImportedCookie {
                 name: "gone".into(),
@@ -999,6 +1338,9 @@ mod tests {
                 http_only: false,
                 expired: true,
                 url_host: "www.example.com".into(),
+                expires_at: None,
+                same_site: "lax".into(),
+                persistent: false,
             },
         ];
         assert_eq!(
@@ -1050,5 +1392,308 @@ mod tests {
             Some("a=1")
         );
         assert!(sent(&jar, "https://other.test/", "www.example.com").is_none());
+    }
+
+    fn at(secs: u64) -> SystemTime {
+        UNIX_EPOCH + std::time::Duration::from_secs(secs)
+    }
+
+    fn store_at(jar: &mut CookieJar, set: &str, url: &str, party: &str, now: SystemTime) {
+        let policy = Policy::new(Prefs::default());
+        jar.store_at(
+            set,
+            &Url::parse(url).unwrap(),
+            party,
+            ContainerId(1),
+            CircuitKind::Direct,
+            &policy,
+            false,
+            now,
+        );
+    }
+
+    fn sent_as(jar: &CookieJar, url: &str, party: &str, send: CookieSend) -> Option<String> {
+        let policy = Policy::new(Prefs::default());
+        jar.header_for_send(
+            &Url::parse(url).unwrap(),
+            party,
+            ContainerId(1),
+            CircuitKind::Direct,
+            &policy,
+            false,
+            send,
+        )
+    }
+
+    #[test]
+    fn max_age_and_expires_bound_the_cookie() {
+        let mut jar = CookieJar::default();
+        let now = at(1_700_000_000);
+        store_at(
+            &mut jar,
+            "sid=1; Max-Age=60",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        let fresh = CookieSend::for_navigation("GET", true, None, "example.com", at(1_700_000_030));
+        assert_eq!(
+            sent_as(&jar, "https://example.com/", "example.com", fresh).as_deref(),
+            Some("sid=1")
+        );
+        let later = CookieSend::for_navigation("GET", true, None, "example.com", at(1_700_000_060));
+        assert!(sent_as(&jar, "https://example.com/", "example.com", later).is_none());
+
+        store_at(
+            &mut jar,
+            "sid=1; Max-Age=3600; Expires=Sun, 06 Nov 1994 08:49:37 GMT",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert!(
+            sent_as(&jar, "https://example.com/", "example.com", fresh).is_some(),
+            "Max-Age wins over an Expires date in the past"
+        );
+
+        store_at(
+            &mut jar,
+            "sid=1; Expires=Sun, 06 Nov 1994 08:49:37 GMT",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert!(sent_as(&jar, "https://example.com/", "example.com", fresh).is_none());
+
+        store_at(
+            &mut jar,
+            "sid=1; Max-Age=+60",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert!(
+            !jar.cookies[0].persistent,
+            "a leading plus is not a Max-Age, so the cookie is a session cookie"
+        );
+        assert!(jar.cookies[0].expires_at.is_none());
+    }
+
+    #[test]
+    fn a_long_max_age_is_clamped_to_400_days() {
+        let mut jar = CookieJar::default();
+        let now = 1_700_000_000u64;
+        store_at(
+            &mut jar,
+            "a=1; Max-Age=9999999999",
+            "https://example.com/",
+            "example.com",
+            at(now),
+        );
+        assert_eq!(jar.cookies[0].expires_at, Some(now + MAX_COOKIE_SECS));
+    }
+
+    #[test]
+    fn session_cookies_are_not_written_and_expired_ones_are_not_loaded() {
+        let mut jar = CookieJar::default();
+        let now = SystemTime::now();
+        store_on(&mut jar, "sid=1", "https://example.com/", "example.com");
+        store_at(
+            &mut jar,
+            "day=1; Max-Age=3600",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        let dir = std::env::temp_dir().join(format!("frihart-cookies-life-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cookies.json");
+        jar.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("sid"), "a session cookie is not a file");
+        assert!(text.contains("day"));
+        assert!(text.contains("expires_at"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let old =
+            std::env::temp_dir().join(format!("frihart-cookies-dead-{}.json", std::process::id()));
+        std::fs::write(
+            &old,
+            r#"[{"name":"old","value":"1","domain":"example.com","path":"/","secure":true,"http_only":false,"partition_host":"example.com","container":1,"circuit":"direct","host_only":true,"expires_at":1,"persistent":true,"same_site":"lax"},{"name":"keep","value":"1","domain":"example.com","path":"/","secure":true,"http_only":false,"partition_host":"example.com","container":1,"circuit":"direct","host_only":true,"persistent":true,"same_site":"nope"}]"#,
+        )
+        .unwrap();
+        let loaded = CookieJar::load(&old).unwrap();
+        let _ = std::fs::remove_file(&old);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded.cookies[0].name, "keep");
+        assert_eq!(loaded.cookies[0].same_site, "lax");
+    }
+
+    #[test]
+    fn same_site_defaults_to_lax_and_strict_stays_on_site() {
+        let mut jar = CookieJar::default();
+        let now = SystemTime::now();
+        store_at(
+            &mut jar,
+            "a=1",
+            "https://bank.example/",
+            "bank.example",
+            now,
+        );
+        let cross_get =
+            CookieSend::for_navigation("GET", true, Some("evil.example"), "bank.example", now);
+        assert_eq!(
+            sent_as(&jar, "https://bank.example/", "bank.example", cross_get).as_deref(),
+            Some("a=1"),
+            "an omitted SameSite is Lax, and a top-level GET still sends it"
+        );
+        let cross_post =
+            CookieSend::for_navigation("POST", true, Some("evil.example"), "bank.example", now);
+        assert!(sent_as(&jar, "https://bank.example/", "bank.example", cross_post).is_none());
+        let cross_image =
+            CookieSend::for_navigation("GET", false, Some("evil.example"), "bank.example", now);
+        assert!(sent_as(&jar, "https://bank.example/", "bank.example", cross_image).is_none());
+
+        store_at(
+            &mut jar,
+            "a=1; SameSite=Strict",
+            "https://bank.example/",
+            "bank.example",
+            now,
+        );
+        assert!(sent_as(&jar, "https://bank.example/", "bank.example", cross_get).is_none());
+        let same =
+            CookieSend::for_navigation("GET", true, Some("www.bank.example"), "bank.example", now);
+        assert_eq!(
+            sent_as(&jar, "https://bank.example/", "bank.example", same).as_deref(),
+            Some("a=1")
+        );
+        let typed = CookieSend::for_navigation("GET", true, None, "bank.example", now);
+        assert!(sent_as(&jar, "https://bank.example/", "bank.example", typed).is_some());
+
+        let mut bare = CookieJar::default();
+        store_at(
+            &mut bare,
+            "a=1; SameSite=None",
+            "https://bank.example/",
+            "bank.example",
+            now,
+        );
+        assert!(bare.is_empty(), "SameSite=None without Secure is refused");
+        store_at(
+            &mut bare,
+            "a=1; SameSite=None; Secure",
+            "https://bank.example/",
+            "bank.example",
+            now,
+        );
+        assert_eq!(
+            sent_as(&bare, "https://bank.example/", "bank.example", cross_post).as_deref(),
+            Some("a=1")
+        );
+    }
+
+    #[test]
+    fn cookie_prefixes_are_refused_when_they_do_not_hold() {
+        let mut jar = CookieJar::default();
+        let now = SystemTime::now();
+        store_at(
+            &mut jar,
+            "__Host-sid=1; Secure",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert_eq!(jar.len(), 1);
+        assert!(jar.cookies[0].host_only);
+        store_at(
+            &mut jar,
+            "__Host-sid=1; Secure; Domain=example.com",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert!(
+            jar.cookies[0].host_only,
+            "a Domain on __Host- is refused, so the previous cookie stays"
+        );
+        store_at(
+            &mut jar,
+            "__Host-sid=1; Secure; Path=/app",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert_eq!(jar.cookies[0].path, "/");
+        store_at(
+            &mut jar,
+            "__Secure-sid=1",
+            "https://example.com/",
+            "example.com",
+            now,
+        );
+        assert_eq!(jar.len(), 1, "__Secure- without Secure is refused");
+
+        let path =
+            std::env::temp_dir().join(format!("frihart-cookies-host-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"[{"name":"__Host-sid","value":"1","domain":"example.com","path":"/","secure":true,"http_only":false,"partition_host":"example.com","container":1,"circuit":"direct","host_only":false,"persistent":true,"same_site":"lax"}]"#,
+        )
+        .unwrap();
+        let loaded = CookieJar::load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            loaded.is_empty(),
+            "a __Host- cookie with a Domain is not loaded"
+        );
+    }
+
+    #[test]
+    fn compat_seeds_skip_an_expired_cookie_and_keep_its_lifetime() {
+        let mut sites = SiteCookieJars::default();
+        let policy = Policy::new(Prefs::default());
+        let url = Url::parse("https://www.example.com/").unwrap();
+        sites.for_site_mut("www.example.com").unwrap().store_at(
+            "old=1; Max-Age=10; SameSite=Strict",
+            &url,
+            "www.example.com",
+            ContainerId(1),
+            CircuitKind::Direct,
+            &policy,
+            false,
+            at(1_000),
+        );
+        assert!(sites.seeds_for_servo("www.example.com", 1).is_empty());
+
+        let soon = unix_secs(SystemTime::now()) + 3600;
+        let imported = [ImportedCookie {
+            name: "sid".into(),
+            value: "9".into(),
+            domain: None,
+            path: "/".into(),
+            secure: true,
+            http_only: false,
+            expired: false,
+            url_host: "www.example.com".into(),
+            expires_at: Some(soon),
+            same_site: "strict".into(),
+            persistent: true,
+        }];
+        assert_eq!(
+            sites.accept_servo_cookies("www.example.com", 1, &imported),
+            1
+        );
+        let jar = sites.for_site("example.com").unwrap();
+        let kept = jar.cookies.iter().find(|c| c.name == "sid").unwrap();
+        assert!(kept.persistent);
+        assert_eq!(kept.same_site, "strict");
+        let exp = kept.expires_at.unwrap();
+        assert!(exp > unix_secs(SystemTime::now()));
+        assert!(exp <= unix_secs(SystemTime::now()) + 3600);
+        let seeds = sites.seeds_for_servo("www.example.com", 1);
+        assert_eq!(seeds.len(), 1);
+        assert_eq!(seeds[0].same_site, "strict");
+        assert!(seeds[0].expires_at.is_some());
     }
 }

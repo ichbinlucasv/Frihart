@@ -24,7 +24,8 @@ pub use client::{
     refuse_wrong_net,
 };
 pub use cookie::{
-    CookieJar, ImportedCookie, ServoCookieSeed, SiteCookieJars, StoredCookie, servo_cookie_urls,
+    CookieJar, CookieSend, ImportedCookie, ServoCookieSeed, SiteCookieJars, StoredCookie,
+    servo_cookie_urls,
 };
 pub use dns::SharedClearnetDns;
 pub use download::{DownloadLog, DownloadRecord, filename_for, save_download, should_save};
@@ -44,6 +45,13 @@ pub struct Request {
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    /// Host of the page that started this navigation. `None` is the
+    /// address bar, a bookmark, or an `about:` page: the user asked for
+    /// this URL, so the request is same-site for `SameSite`.
+    pub initiator: Option<String>,
+    /// Document navigation. A subresource sets this false so a `Lax`
+    /// cookie is not attached to a cross-site image or script.
+    pub top_level: bool,
 }
 
 impl Request {
@@ -53,6 +61,8 @@ impl Request {
             method: "GET".into(),
             headers: Vec::new(),
             body: None,
+            initiator: None,
+            top_level: true,
         }
     }
 
@@ -65,6 +75,8 @@ impl Request {
                 "application/x-www-form-urlencoded".into(),
             )],
             body: Some(body.into()),
+            initiator: None,
+            top_level: true,
         }
     }
 }

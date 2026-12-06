@@ -841,6 +841,9 @@ impl Browser {
             _ => FetchMode::Direct,
         };
         let container = self.active_tab().container;
+        // The tab still shows the page being left. That host is the
+        // SameSite initiator. An about: page has none.
+        let initiator = self.active_tab().url().host_str().map(str::to_string);
         let use_compat_jar = self.active_tab().mode == TabMode::Compat
             && matches!(
                 self.active_tab().circuit,
@@ -860,6 +863,7 @@ impl Browser {
                     blocker: &self.blocker,
                     container,
                     mode,
+                    initiator: initiator.as_deref(),
                 })
             } else {
                 let mut discarded = CookieJar::default();
@@ -871,6 +875,7 @@ impl Browser {
                     blocker: &self.blocker,
                     container,
                     mode,
+                    initiator: initiator.as_deref(),
                 })
             }
         } else {
@@ -882,6 +887,7 @@ impl Browser {
                 blocker: &self.blocker,
                 container,
                 mode,
+                initiator: initiator.as_deref(),
             })
         }
     }

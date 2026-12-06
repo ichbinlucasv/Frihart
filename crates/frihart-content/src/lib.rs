@@ -73,6 +73,9 @@ pub struct FetchRequest<'a> {
     pub blocker: &'a FilterEngine,
     pub container: ContainerId,
     pub mode: FetchMode,
+    /// Host of the page this navigation is leaving. `None` is the address
+    /// bar or an `about:` page, which counts as same-site for `SameSite`.
+    pub initiator: Option<&'a str>,
 }
 
 pub fn fetch(req: FetchRequest<'_>) -> Document {
@@ -83,8 +86,10 @@ pub fn fetch(req: FetchRequest<'_>) -> Document {
     if req.url.scheme() != "https" && policy.https_only() && hidden_net(req.url).is_none() {
         return https_only_or_empty(req.url, req.profile.prefs());
     }
+    let mut request = Request::get(req.url.clone());
+    request.initiator = req.initiator.map(str::to_string);
     match req.client.send(
-        Request::get(req.url.clone()),
+        request,
         &policy,
         req.jar,
         req.blocker,
