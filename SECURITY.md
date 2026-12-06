@@ -65,8 +65,11 @@ is created. `chmod` uses the file descriptor from an `O_NOFOLLOW` open,
 so it cannot follow a link that appeared at the destination. A profile
 *directory* that the user replaced with a symlink is not chmodded.
 
-`cargo audit` (2026-11-29) is clean of vulnerabilities in the default
-build. `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592, `Url::origin` could
+`cargo audit` (2026-12-06) is clean of vulnerabilities in the default
+build. `ed25519-dalek` 2.2.0 → 3.0.0 moves `curve25519-dalek` 4.1.3 →
+5.1.0 (RUSTSEC-2026-0620, wrong AVX-512 scalar multiplication). The
+license verifier still uses `verify_strict`. `url` 2.5.8 → 2.5.9
+(RUSTSEC-2026-0592, `Url::origin` could
 overflow the stack on a nested `blob:` URL) and Servo's `cookie` 0.18.2
 → 0.18.3 (RUSTSEC-2026-0594, private-cookie nonces can repeat after
 `fork`). Two lockfile advisories were cleared on 2026-11-22: `zip`

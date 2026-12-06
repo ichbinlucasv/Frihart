@@ -9,5 +9,7 @@ description = "Offline Ed25519 supporter license. Gates comfort features only, n
 publish.workspace = true
 
 [dependencies]
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
+# 3.0 pulls curve25519-dalek 5.1 (RUSTSEC-2026-0620). 2.2 cannot:
+# it is stuck on curve25519-dalek 4, whose AVX-512 backend is wrong.
+ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
 
