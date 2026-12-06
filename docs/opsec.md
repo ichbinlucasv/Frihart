@@ -59,8 +59,16 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
   A `Domain` attribute that is not this host, or a single label such as
   `com`, is refused. The same rule is applied when the cookie is sent,
   so a jar edited on disk cannot widen it to every host under that
-  label. A cookie with no `Domain` stays on the host that
+  label.   A cookie with no `Domain` stays on the host that
   set it. `Path=/foo` does not match `/foobar`.
+  `Max-Age` and `Expires` (IMF-fixdate) are kept, capped at 400 days.
+  A cookie with neither is a session cookie and is not written to
+  `cookies.json`. `SameSite` defaults to `Lax`. `Strict` is not sent
+  on a cross-site navigation. `Lax` is not sent on a cross-site POST
+  or a cross-site subresource. `SameSite=None` without `Secure` is
+  refused. `__Host-` requires `Secure`, no `Domain`, and `Path=/`.
+  `__Secure-` requires `Secure`. A jar edited on disk is held to the
+  same rules when it is loaded and again when it is sent.
 - Blocker on at install. Lists are local. No Frihart list server.
 
 ## Memory and process

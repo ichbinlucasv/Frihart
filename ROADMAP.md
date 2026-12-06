@@ -182,7 +182,7 @@ before it can paint a page.
 - TLS via rustls, system or mozilla-backed roots (documented)
 - HTTP/1.1 client, then HTTP/2
 - Redirect handling, size limits, timeouts
-- Cookie jar: first-party, partitioned, `HttpOnly` / `Secure` / `SameSite`
+- Cookie jar: first-party, partitioned, `HttpOnly` / `Secure` / `SameSite`. Lifetimes landed 2026-12-06: `Max-Age` and IMF-fixdate `Expires`, 400-day cap, session cookies not written to disk, `SameSite` default `Lax`, `None` requires `Secure`, `__Host-` / `__Secure-` checked.
 - Cache with explicit keys that include the isolation partition. Done 2026-11-22: `frihart_net::HttpCache` is in memory only (nothing on disk). The key is circuit + container + first-party host + the canonical URL + the representation headers Frihart sends. A response is stored only for a GET `200` with `max-age` or `Expires` (capped at one day). `Cookie`, `Authorization`, `Set-Cookie`, `no-store`, `no-cache`, and any `Vary` are not stored. There is no heuristic freshness. Cleartext clearnet is not stored. `.onion` is stored only on a Tor tab and `.i2p` only on an I2P tab. Private and loopback hosts are not stored. Wipe, shred, and a profile switch drop the cache. Servo's own cache is a different store and is still wiped every Compat render.
 - HTTPS-only upgrade and a visible exception UI
 - Downloads to a user-chosen directory, no execute-on-download
@@ -611,7 +611,7 @@ A sustainable rhythm for a long project:
 - [ ] Multi-window (WindowId exists; one window still)
 - [x] Bookmarks / history as about: pages
 - [x] rustls fetch + view-source (Phase 2)
-- [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send (2026-11-15). A public suffix is refused too (`com`, `co.uk`, `github.io`), including a suffix written into the jar on disk. The partition is the registrable domain from the vendored Public Suffix List (2026-11-29): `www.example.com` and `cdn.example.com` share a site, `bank.co.uk` and `other.co.uk` do not, and a host-only cookie still stays on the host that set it.
+- [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send (2026-11-15). A public suffix is refused too (`com`, `co.uk`, `github.io`), including a suffix written into the jar on disk. The partition is the registrable domain from the vendored Public Suffix List (2026-11-29): `www.example.com` and `cdn.example.com` share a site, `bank.co.uk` and `other.co.uk` do not, and a host-only cookie still stays on the host that set it. Lifetimes and `SameSite` (2026-12-06): `Max-Age` and IMF-fixdate `Expires` are kept and capped at 400 days; a cookie with neither is a session cookie and is not written to `cookies.json`. `SameSite` defaults to `Lax`. `Strict` is not sent on a cross-site navigation. `Lax` is not sent on a cross-site POST or a cross-site subresource. `SameSite=None` requires `Secure`. `__Host-` requires `Secure`, no `Domain`, and `Path=/`; `__Secure-` requires `Secure`. The same rules apply to the in-memory Compat jars.
 - [x] Partitioned in-memory HTTP cache (circuit + container + first party + URL). No disk. No `Cookie` / `Authorization` / `Set-Cookie` / `no-store`. Tor, I2P, and clearnet do not share entries. Cleared on wipe, shred, and profile switch (2026-11-22)
 - [x] Tor tabs refuse clearnet (no silent fallback)
 - [x] I2P tabs refuse clearnet (system i2pd/I2P, SOCKS 4447)
@@ -794,8 +794,12 @@ Own engine keeps Tor, I2P and reader tabs; Servo renders clearnet
   `document.cookie` is not that site's origin. `Cookie` and
   `Authorization` are allowed when the page host and the request host
   are the same registrable domain; `Origin` stays the exact host.
-  Positive `Max-Age` and `Expires` are not enforced, `SameSite` is not
-  stored, and a `Path` other than `/` is read back only when Frihart
+  *2026-12-06:* positive `Max-Age` and IMF-fixdate `Expires` are
+  enforced (400-day cap) and `SameSite` is stored, in the profile jar
+  and in the Compat jars. A session cookie is not written to
+  `cookies.json`. `SameSite` defaults to `Lax`. `None` requires
+  `Secure`. `__Host-` and `__Secure-` are checked on store, load, and
+  send. A `Path` other than `/` is read back only when Frihart
   already knew that path. Still open: the same audit against a public
   page before M5 turns the default on.
 - [x] **M4 — Per-site JS toggle** in the protections panel (2026-10-16).

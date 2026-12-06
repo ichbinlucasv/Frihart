@@ -252,9 +252,19 @@ are memory only and are cleared on wipe, reset, shred, and profile
 switch. The document URL is still `data:`, so `document.cookie` is the
 opaque origin, not the site's `https` origin. A cookie whose path is not `/`
 is imported only when Frihart already stored that path, because the
-gate transcript has no URL path. Positive `Max-Age` and `Expires` are
-not applied; `Max-Age<=0` deletes. `SameSite` is not stored (cross-site
-sends are already blocked). `content.compat_default` stays off.
+gate transcript has no URL path. `content.compat_default` stays off.
+
+*2026-12-06:* `Max-Age` and IMF-fixdate `Expires` are applied in both
+jars, capped at 400 days. `Max-Age=0` or a date already past deletes.
+A cookie with neither attribute is a session cookie. The profile jar
+does not write session cookies to `cookies.json`. `SameSite` is stored.
+Omitted means `Lax`. `Strict` is not sent when the page being left is
+another site (the address bar is not another site). `Lax` is not sent
+on a cross-site POST or a cross-site subresource. `SameSite=None`
+without `Secure` is refused. `__Host-` and `__Secure-` are checked.
+The values are copied into Servo with the expiry and `SameSite`, and
+copied back the same way. A persistent cookie Servo returns without a
+future expiry is dropped.
 
 `GateStats` counts both outcomes (`ServoEngine::gate_counts`); the Servo
 feature test checks that a plain-HTTP image is refused by the gate and

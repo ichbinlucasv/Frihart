@@ -179,7 +179,11 @@ per-site Compat jar in memory: Servo's global jar is wiped, that
 site's cookies are copied in for the render, and same-site cookies
 are copied back out. Servo's localStorage, sessionStorage, and HTTP
 cache are still wiped every render. The Compat jar does not survive
-a restart. Positive `Max-Age` and `Expires` are not enforced.
+a restart. On 2026-12-06 `Max-Age` and IMF-fixdate `Expires` are
+enforced in both jars (400-day cap). A cookie with neither is a
+session cookie and is left out of `cookies.json`. `SameSite` defaults
+to `Lax`; `None` requires `Secure`; `__Host-` and `__Secure-` are
+checked. The expiry and `SameSite` are copied into Servo and back.
 Servo is the Compat engine for clearnet. It is not the engine
 for reader, Tor, or I2P tabs.
 **libsodium.org** Forbidden (apex/www 307 → doc.libsodium.org 302 →

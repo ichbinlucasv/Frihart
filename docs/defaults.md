@@ -28,7 +28,7 @@ The implementing type is `frihart_config::Prefs`.
 | `privacy.send_dnt` | `false` | DNT is a fingerprint with no legal force. |
 | `privacy.send_gpc` | `true` | GPC is meaningful in some jurisdictions and is a single bit. |
 | `privacy.persist_history` | `true` | Local history is the user's. It never leaves the disk. Easy to disable or wipe. |
-| `privacy.persist_cookies` | `true` | Same. First-party only. |
+| `privacy.persist_cookies` | `true` | First-party persistent cookies only. A session cookie (no `Max-Age` or `Expires`) is never written, even when this is on. |
 | `privacy.webrtc` | `false` | IP-leak surface. Stays off until implemented and reviewed. |
 | `privacy.javascript` | `false` | No engine yet. Remains a permission after an engine exists. |
 | `privacy.timezone` | `utc` | System timezone is identifying. |

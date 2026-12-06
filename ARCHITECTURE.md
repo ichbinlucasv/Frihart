@@ -231,9 +231,15 @@ Tor and I2P tabs do not use local DNS.
 
 The cookie jar is on disk (`0600`) and partitioned by registrable
 domain, container, and circuit. A public suffix is not a cookie domain.
-Compat tabs keep a second, in-memory jar per site (`SiteCookieJars`);
-it is not written to `cookies.json`, and it is dropped on wipe, shred,
-and profile switch. The HTTP cache (`HttpCache`) is in memory only:
+`Max-Age` and an IMF-fixdate `Expires` are enforced and capped at 400
+days. A cookie with neither is a session cookie: it stays in memory
+and is left out of `cookies.json`. `SameSite` defaults to `Lax`.
+`SameSite=None` requires `Secure`. `__Host-` and `__Secure-` are
+checked on store, on load, and on send. Compat tabs keep a second,
+in-memory jar per site (`SiteCookieJars`); it is not written to
+`cookies.json`, and it is dropped on wipe, shred, and profile switch.
+The same lifetime and `SameSite` rules apply there, and they are copied
+into Servo for one render and copied back out. The HTTP cache (`HttpCache`) is in memory only:
 circuit + container + exact first-party host + URL. It is dropped on
 wipe, shred, and profile switch. Servo's Compat storage and HTTP cache
 are separate and are still cleared every render; cookies for that one
