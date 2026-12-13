@@ -66,8 +66,14 @@ is created. `chmod` uses the file descriptor from an `O_NOFOLLOW` open,
 so it cannot follow a link that appeared at the destination. A profile
 *directory* that the user replaced with a symlink is not chmodded.
 
-`cargo audit` (2026-12-06) is clean of vulnerabilities in the default
-build. `ed25519-dalek` 2.2.0 → 3.0.0 moves `curve25519-dalek` 4.1.3 →
+`cargo audit` (2026-12-13) is clean of vulnerabilities in the default
+build aside from the two Servo advisories below. `serde_json` 1.0.151 →
+1.0.157 closes RUSTSEC-2026-0659 (a `bool` map key could produce a
+non-UTF-8 error), RUSTSEC-2026-0649 (`RawValue` taken from a map skipped
+validation), and RUSTSEC-2026-0650 (parsing `Value` from untrusted input
+could overflow the stack). Frihart parses profile JSON, addon manifests,
+and the content-worker reply with this crate. `serde` 1.0.229 was
+yanked; the lock is 1.0.230. `ed25519-dalek` 2.2.0 → 3.0.0 moves `curve25519-dalek` 4.1.3 →
 5.1.0 (RUSTSEC-2026-0620, wrong AVX-512 scalar multiplication). The
 license verifier still uses `verify_strict`. `url` 2.5.8 → 2.5.9
 (RUSTSEC-2026-0592, `Url::origin` could
