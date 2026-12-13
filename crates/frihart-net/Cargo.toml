@@ -24,3 +24,14 @@ subtle = "2.6"
 getrandom = "0.2"
 zeroize = "1"
 libc.workspace = true
+bytes = "1"
+h2 = "0.4.20"
+http = "1"
+# ring, not aws-lc: the same provider the Servo adapter installs process-wide.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1.53", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = "0.26.6"
+webpki-roots = "1.0.10"
+
+[dev-dependencies]
+rcgen = "0.13"

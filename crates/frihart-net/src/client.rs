@@ -75,8 +75,9 @@ impl NetFail {
 }
 
 const MAX_REDIRECTS: usize = 5;
-const MAX_BODY: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_BODY: usize = 8 * 1024 * 1024;
 const TIMEOUT_SECS: u64 = 20;
+pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(TIMEOUT_SECS);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchMode {
@@ -98,6 +99,11 @@ pub struct RustlsClient {
     /// In memory only. Shared by clones of this client. Wiped with the
     /// session; never written next to the profile.
     cache: Arc<Mutex<HttpCache>>,
+    /// HTTPS/2 connections. Partitioned, in memory, dropped with the cache.
+    h2: Arc<crate::http2::Pool>,
+    /// Test servers present a certificate the webpki roots will not sign.
+    #[cfg(test)]
+    h2_tls: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl Default for RustlsClient {
@@ -136,6 +142,9 @@ impl RustlsClient {
             plan,
             agent,
             cache: Arc::new(Mutex::new(HttpCache::new())),
+            h2: Arc::new(crate::http2::Pool::new()),
+            #[cfg(test)]
+            h2_tls: None,
         }
     }
 
@@ -157,6 +166,20 @@ impl RustlsClient {
             .unwrap_or_else(|err| err.into_inner())
             .clear();
         self.plan.clear_dns_cache();
+        self.h2.clear();
+    }
+
+    fn active_h2_tls(&self) -> Arc<rustls::ClientConfig> {
+        #[cfg(test)]
+        if let Some(custom) = &self.h2_tls {
+            return Arc::clone(custom);
+        }
+        crate::http2::production_config()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_h2_tls(&mut self, config: Arc<rustls::ClientConfig>) {
+        self.h2_tls = Some(config);
     }
 
     pub fn cache_len(&self) -> usize {
@@ -184,7 +207,7 @@ impl RustlsClient {
 /// Parse the SOCKS address without DNS. `localhost` maps to 127.0.0.1;
 /// any other host must be an IP literal, so looking up the proxy itself
 /// never asks a resolver.
-fn socks_addr(socks: &str) -> Option<SocketAddr> {
+pub(crate) fn socks_addr(socks: &str) -> Option<SocketAddr> {
     let (host, port) = socks.rsplit_once(':')?;
     let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
@@ -272,8 +295,100 @@ pub fn redirect_target(mode: &FetchMode, current: &url::Url, location: &str) -> 
     let next = current
         .join(location)
         .map_err(|_| FrihartError::network("redirect"))?;
+    if url_has_userinfo(&next) {
+        return Err(FrihartError::network("url userinfo is refused"));
+    }
     refuse_wrong_net(mode, &next)?;
     Ok(next)
+}
+
+fn url_has_userinfo(url: &url::Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+fn exchange_http1(
+    agent: &ureq::Agent,
+    request: &Request,
+    current: &url::Url,
+) -> Result<crate::http2::ResponseParts> {
+    let mut ureq_req = agent.request(request.method.as_str(), current.as_str());
+    for (name, value) in &request.headers {
+        ureq_req = ureq_req.set(name, value);
+    }
+    let resp = match &request.body {
+        Some(body) if request.method.eq_ignore_ascii_case("post") => {
+            match ureq_req.send_bytes(body) {
+                Ok(response) => response,
+                Err(ureq::Error::Status(_, response)) => response,
+                Err(err) => return Err(FrihartError::network(sanitize_error(&err.to_string()))),
+            }
+        }
+        _ => match ureq_req.call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(_, response)) => response,
+            Err(err) => return Err(FrihartError::network(sanitize_error(&err.to_string()))),
+        },
+    };
+    let status = resp.status();
+    let headers: Vec<(String, String)> = resp
+        .headers_names()
+        .into_iter()
+        .filter_map(|name| {
+            let value = resp.header(&name)?.to_string();
+            Some((name, value))
+        })
+        .collect();
+    let mut body = Vec::new();
+    resp.into_reader()
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|err| FrihartError::network(sanitize_error(&err.to_string())))?;
+    if body.len() > MAX_BODY {
+        body.truncate(MAX_BODY);
+    }
+    Ok(crate::http2::ResponseParts {
+        status,
+        headers,
+        body,
+    })
+}
+
+impl RustlsClient {
+    /// HTTPS tries HTTP/2 first. A peer that does not select `h2` falls back
+    /// to HTTP/1.1. A certificate or circuit failure does not.
+    #[allow(clippy::too_many_arguments)]
+    fn exchange(
+        &self,
+        agent: &ureq::Agent,
+        mode: &FetchMode,
+        policy: &frihart_privacy::Policy,
+        request: &Request,
+        current: &url::Url,
+        container: frihart_core::ContainerId,
+        first_party: &str,
+    ) -> Result<crate::http2::ResponseParts> {
+        if policy.prefs().network.http2 && current.scheme() == "https" {
+            let tls = self.active_h2_tls();
+            match crate::http2::Pool::execute(
+                &self.h2,
+                crate::http2::Exchange {
+                    mode,
+                    plan: &self.plan,
+                    url: current,
+                    method: &request.method,
+                    headers: &request.headers,
+                    body: request.body.as_deref(),
+                    tls: &tls,
+                    container,
+                    first_party,
+                },
+            )? {
+                crate::http2::Attempt::Response(parts) => return Ok(parts),
+                crate::http2::Attempt::NotH2 => {}
+            }
+        }
+        exchange_http1(agent, request, current)
+    }
 }
 
 impl HttpClient for RustlsClient {
@@ -324,6 +439,9 @@ impl HttpClient for RustlsClient {
             if policy.strip_tracking() {
                 current = crate::strip_tracking(&current);
             }
+            if url_has_userinfo(&current) {
+                return Err(FrihartError::network("url userinfo is refused"));
+            }
             if crate::private_redirect(&origin_host, current.host_str().unwrap_or("")) {
                 return Err(FrihartError::network("blocked private"));
             }
@@ -366,37 +484,19 @@ impl HttpClient for RustlsClient {
                 return Ok(hit);
             }
 
-            let mut ureq_req = agent_ref.request(request.method.as_str(), current.as_str());
-            for (k, v) in &request.headers {
-                ureq_req = ureq_req.set(k, v);
-            }
-
-            let resp = match &request.body {
-                Some(body) if request.method.eq_ignore_ascii_case("post") => {
-                    match ureq_req.send_bytes(body) {
-                        Ok(r) => r,
-                        Err(ureq::Error::Status(_, r)) => r,
-                        Err(e) => {
-                            return Err(FrihartError::network(sanitize_error(&e.to_string())));
-                        }
-                    }
-                }
-                _ => match ureq_req.call() {
-                    Ok(r) => r,
-                    Err(ureq::Error::Status(_, r)) => r,
-                    Err(e) => return Err(FrihartError::network(sanitize_error(&e.to_string()))),
-                },
-            };
-
-            let status = resp.status();
-            let headers: Vec<(String, String)> = resp
-                .headers_names()
-                .into_iter()
-                .filter_map(|name| {
-                    let value = resp.header(&name)?.to_string();
-                    Some((name, value))
-                })
-                .collect();
+            let crate::http2::ResponseParts {
+                status,
+                headers,
+                body,
+            } = self.exchange(
+                agent_ref,
+                &mode,
+                policy,
+                &request,
+                &current,
+                container,
+                &origin_host,
+            )?;
 
             for (name, value) in &headers {
                 if name.eq_ignore_ascii_case("set-cookie") {
@@ -420,15 +520,6 @@ impl HttpClient for RustlsClient {
             {
                 current = redirect_target(&mode, &current, &loc)?;
                 continue;
-            }
-
-            let mut body = Vec::new();
-            resp.into_reader()
-                .take(MAX_BODY as u64 + 1)
-                .read_to_end(&mut body)
-                .map_err(|e| FrihartError::network(sanitize_error(&e.to_string())))?;
-            if body.len() > MAX_BODY {
-                body.truncate(MAX_BODY);
             }
 
             let response = Response {
@@ -686,6 +777,31 @@ mod tests {
     }
 
     #[test]
+    fn tor_https_onion_is_a_socks_name() {
+        let (socks, handle) = fake_socks();
+        let client = RustlsClient::new();
+        let policy = Policy::new(Prefs::default());
+        let mut jar = CookieJar::default();
+        let blocker = FilterEngine::new(true);
+        let req = Request::get(Url::parse("https://www.example.onion/secret").unwrap());
+        let err = client
+            .send(
+                req,
+                &policy,
+                &mut jar,
+                &blocker,
+                FetchMode::Tor { socks },
+                ContainerId::PERSONAL,
+            )
+            .unwrap_err();
+        let (atyp, host) = handle.join().unwrap();
+        assert_eq!(atyp, 3);
+        assert_eq!(host, b"www.example.onion");
+        assert!(!err.to_string().contains("secret"));
+        assert!(!err.to_string().contains("example.onion"));
+    }
+
+    #[test]
     fn onion_never_hits_clearnet_dns() {
         let client = RustlsClient::new();
         let policy = Policy::new(Prefs::default());
@@ -759,6 +875,36 @@ mod tests {
         assert!(redirect_target(&tor, &clear, "http://zzz.i2p/").is_err());
         // Protocol-relative bounce keeps the check.
         assert!(redirect_target(&FetchMode::Direct, &clear, "//evil.onion/").is_err());
+        let leaked = redirect_target(
+            &FetchMode::Direct,
+            &clear,
+            "https://user:secret@example.org/x",
+        )
+        .unwrap_err();
+        assert!(leaked.to_string().contains("userinfo"));
+        assert!(!leaked.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn userinfo_is_refused_before_any_connection() {
+        let client = RustlsClient::new();
+        let policy = Policy::new(Prefs::default());
+        let mut jar = CookieJar::default();
+        let blocker = FilterEngine::new(false);
+        let req = Request::get(Url::parse("https://user:secret@127.0.0.1:9/").unwrap());
+        let err = client
+            .send(
+                req,
+                &policy,
+                &mut jar,
+                &blocker,
+                FetchMode::Direct,
+                ContainerId::PERSONAL,
+            )
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("userinfo"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
     }
 
     #[test]

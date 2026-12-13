@@ -13,6 +13,7 @@ mod dns;
 mod dns_cache;
 mod download;
 mod headers;
+mod http2;
 mod http_cache;
 mod public_suffix;
 pub mod tor_control;
