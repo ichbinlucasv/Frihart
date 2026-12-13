@@ -34,8 +34,9 @@ Repos:
 | B / Phase 1 | Black/yellow shell, containers, blocker, wipe/shred, profiles, bookmarks |
 | C / Phase 2 | rustls, partitioned cookies, HTTPS-only, Tor SOCKS fail-closed, downloads 0600 never exec |
 
-Leftovers that did **not** block close: multi-window, HTTP/2. The
-partitioned HTTP cache is in (`HttpCache`, memory only, 2026-11-22).
+Leftovers that did **not** block close: multi-window. HTTP/2 for
+HTTPS landed on 2026-12-13. The partitioned HTTP cache is in
+(`HttpCache`, memory only, 2026-11-22).
 
 ## Open
 
@@ -151,7 +152,13 @@ X25519), RFC 5869 HTML (HKDF), openbsd.org, openssh.com
 **Own engine: one more static document.** The partitioned HTTP cache is
 in: memory only, keyed by circuit + container + first party + URL, no
 `Cookie` / `Set-Cookie` / `Authorization`, cleared on wipe and profile
-switch. HTTP/2 is still open. The clearnet DoH cache is in
+switch. HTTP/2 for HTTPS is in (2026-12-13): the peer must select `h2`,
+`h2c` is refused, push and early data and session tickets are off, and
+a connection is reused only for the same circuit, SOCKS endpoint,
+container, first-party host, and origin. That pool is dropped with the
+HTTP cache. A certificate failure does not fall back to HTTP/1.1. Tor
+and I2P still hand the name to SOCKS. DoH stays on HTTP/1.1. The
+clearnet DoH cache is in
 (2026-11-29): memory only, public addresses, keyed by DoH URL and
 ASCII name, smallest TTL, five-minute cap. TTL zero, mixed answers,
 and system-resolver answers are not stored. Tor and I2P do not read

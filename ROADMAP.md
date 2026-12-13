@@ -81,7 +81,7 @@ Frihart claims at that time. Desktop Linux is free; non-Linux builds
 | **B-JS Boa light JS** | frihart-js + boa | **Open** | Opt-in per-site Boa on the *own* engine |
 | **J Own JS engine** | frihart-js | **Open** (10-year) | 100% Rust JS engine; gradually replaces Boa, then Servo |
 
-**Closed today:** A, B, C (crate phases 0–2). Leftovers (multi-window, HTTP/2) do not block close. The partitioned HTTP cache landed on 2026-11-22; it did not reopen Phase 2.
+**Closed today:** A, B, C (crate phases 0–2). The leftover that does not block close is multi-window. The partitioned HTTP cache landed on 2026-11-22. HTTP/2 for HTTPS landed on 2026-12-13. Neither reopened Phase 2.
 
 Next session: **D + E**. Standing OPSEC: [docs/opsec.md](docs/opsec.md).
 Handoff: [docs/HANDOFF.md](docs/HANDOFF.md).
@@ -172,7 +172,7 @@ bookmarks here. You are not waiting on an engine to have a browser.
 
 ## Phase 2 — Sovereign network stack
 
-**Status: closed.** HTTP/2 is the leftover. The HTTP cache is in memory and partitioned by circuit, container, and first party (2026-11-22).
+**Status: closed.** Multi-window is the leftover. HTTP/2 for HTTPS landed on 2026-12-13. The HTTP cache is in memory and partitioned by circuit, container, and first party (2026-11-22).
 **When:** months 3–6
 **Goal:** Frihart can talk to the network the way a privacy browser must,
 before it can paint a page.
@@ -180,7 +180,7 @@ before it can paint a page.
 ### Technical tasks
 
 - TLS via rustls, system or mozilla-backed roots (documented)
-- HTTP/1.1 client, then HTTP/2
+- HTTP/1.1 client, then HTTP/2. Done 2026-12-13: `network.http2` (default on) speaks HTTP/2 when the TLS peer selects `h2`. Cleartext `h2c` is refused. Server push, TLS early data, and session tickets are off. A connection is reused only for the same circuit, SOCKS endpoint, container, first-party host, and origin. The pool is memory only, idle 30 seconds, at most eight slots, and dropped with the HTTP cache on wipe, shred, and profile switch. A certificate or circuit failure does not retry on HTTP/1.1. A peer that does not select `h2` does, and that attempt sent no request. Tor and I2P still hand the name to SOCKS and do not use local DNS. DoH stays on HTTP/1.1. Connections are not coalesced across hosts or containers.
 - Redirect handling, size limits, timeouts
 - Cookie jar: first-party, partitioned, `HttpOnly` / `Secure` / `SameSite`. Lifetimes landed 2026-12-06: `Max-Age` and IMF-fixdate `Expires`, 400-day cap, session cookies not written to disk, `SameSite` default `Lax`, `None` requires `Secure`, `__Host-` / `__Secure-` checked.
 - Cache with explicit keys that include the isolation partition. Done 2026-11-22: `frihart_net::HttpCache` is in memory only (nothing on disk). The key is circuit + container + first-party host + the canonical URL + the representation headers Frihart sends. A response is stored only for a GET `200` with `max-age` or `Expires` (capped at one day). `Cookie`, `Authorization`, `Set-Cookie`, `no-store`, `no-cache`, and any `Vary` are not stored. There is no heuristic freshness. Cleartext clearnet is not stored. `.onion` is stored only on a Tor tab and `.i2p` only on an I2P tab. Private and loopback hosts are not stored. Wipe, shred, and a profile switch drop the cache. Servo's own cache is a different store and is still wiped every Compat render.
@@ -613,6 +613,7 @@ A sustainable rhythm for a long project:
 - [x] rustls fetch + view-source (Phase 2)
 - [x] First-party partitioned cookies, 0600 profile files. A `Domain` that is not this host or a dotted parent is refused on store and again on send (2026-11-15). A public suffix is refused too (`com`, `co.uk`, `github.io`), including a suffix written into the jar on disk. The partition is the registrable domain from the vendored Public Suffix List (2026-11-29): `www.example.com` and `cdn.example.com` share a site, `bank.co.uk` and `other.co.uk` do not, and a host-only cookie still stays on the host that set it. Lifetimes and `SameSite` (2026-12-06): `Max-Age` and IMF-fixdate `Expires` are kept and capped at 400 days; a cookie with neither is a session cookie and is not written to `cookies.json`. `SameSite` defaults to `Lax`. `Strict` is not sent on a cross-site navigation. `Lax` is not sent on a cross-site POST or a cross-site subresource. `SameSite=None` requires `Secure`. `__Host-` requires `Secure`, no `Domain`, and `Path=/`; `__Secure-` requires `Secure`. The same rules apply to the in-memory Compat jars.
 - [x] Partitioned in-memory HTTP cache (circuit + container + first party + URL). No disk. No `Cookie` / `Authorization` / `Set-Cookie` / `no-store`. Tor, I2P, and clearnet do not share entries. Cleared on wipe, shred, and profile switch (2026-11-22)
+- [x] HTTP/2 on HTTPS when the peer selects `h2` (2026-12-13). `h2c`, server push, early data, and session tickets are off. Reuse stays inside one circuit, SOCKS endpoint, container, first-party host, and origin. A certificate failure does not fall back to HTTP/1.1. Tor and I2P still send the name to SOCKS.
 - [x] Tor tabs refuse clearnet (no silent fallback)
 - [x] I2P tabs refuse clearnet (system i2pd/I2P, SOCKS 4447)
 - [x] Clearnet DNS defaults to Quad9 DoH (`https://dns.quad9.net/dns-query`); system resolver is opt-in (`network.doh_mode = system` or `network.dns_system_fallback`). Tor and I2P tabs still use no local DNS. `.onion` / `.i2p` never reach the clearnet resolver. A private or link-local DoH answer is refused, and the same filter applies when DoH fails and system fallback is on (2026-11-15). `doh_mode = system` can still return a LAN address. Done 2026-11-29: an in-memory DoH cache (`frihart_net` DNS cache). Public answers only, keyed by DoH URL and ASCII name, smallest TTL, capped at five minutes, TTL zero and mixed or private answers not stored, system-resolver answers not stored, dropped on wipe, shred, profile switch, and a DNS plan change. Not partitioned by container (the resolver inside the HTTP agent does not see the container; entries are public addresses only). Still open: DNS-over-TLS as a second transport, and a decision on whether Tails and Whonix clearnet tabs should force the system resolver so they stay inside Tor. A custom DoH URL is `network.doh_mode = custom` in prefs.toml (no text field in the chrome yet).

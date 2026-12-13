@@ -54,6 +54,12 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
   container, and first-party host. The cache is not a file. A Tor tab
   cannot read a clearnet entry. `Cookie`, `Authorization`, and
   `Set-Cookie` are not stored. Wipe, shred, and a profile switch drop it.
+- HTTPS may use HTTP/2 when the peer selects `h2` (`network.http2`,
+  default on). Cleartext `h2c` is refused. Server push, TLS early data,
+  and session tickets are off. A connection is kept only for the same
+  circuit, SOCKS endpoint, container, first-party host, and origin, in
+  memory, and it is dropped with the HTTP cache. A certificate failure
+  does not retry on HTTP/1.1. Tor and I2P still send the name to SOCKS.
 - First-party cookies, partitioned by isolation key (scheme + host +
   container + circuit). Tor and I2P never share the clearnet jar.
   A `Domain` attribute that is not this host, or a single label such as

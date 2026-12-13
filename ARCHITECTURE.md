@@ -223,9 +223,16 @@ request leaves the machine.
 Talks to the network and to `frihart-privacy`. Never to chrome widgets.
 
 Phase 1: types and a client trait.
-Phase 2: rustls + HTTP/1.1. HTTP/2 is not implemented yet. Clearnet
-DNS is Quad9 DNS-over-HTTPS (`https://dns.quad9.net/dns-query`), pinned
-to Quad9's published addresses. The system resolver is opt-in
+Phase 2: rustls + HTTP/1.1, and HTTP/2 when the TLS peer selects `h2`
+(2026-12-13). Cleartext `h2c` is refused. Server push, TLS early data,
+and session tickets are off. A connection is reused only for the same
+circuit, SOCKS endpoint, container, first-party host, and origin, in
+memory, idle 30 seconds, at most eight, and dropped on wipe, shred, and
+profile switch. A certificate or circuit failure does not retry as
+HTTP/1.1. A peer that does not select `h2` does, and that attempt sent
+no request. DoH stays on HTTP/1.1. Clearnet DNS is Quad9
+DNS-over-HTTPS (`https://dns.quad9.net/dns-query`), pinned to Quad9's
+published addresses. The system resolver is opt-in
 (`network.doh_mode = system` or `network.dns_system_fallback`).
 Tor and I2P tabs do not use local DNS.
 
