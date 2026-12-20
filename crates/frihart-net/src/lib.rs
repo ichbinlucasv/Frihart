@@ -16,6 +16,7 @@ mod headers;
 mod http2;
 mod http_cache;
 mod public_suffix;
+pub mod socks_probe;
 pub mod tor_control;
 
 pub use addr::{HostClass, classify_host, classify_ip, is_sensitive, private_redirect};
@@ -35,6 +36,7 @@ pub use http_cache::{CachePartition, HttpCache};
 pub use public_suffix::{
     compat_site_key, cookie_partition_key, is_public_suffix, registrable_domain, same_site,
 };
+pub use socks_probe::{SocksGate, SocksProbeError, probe_socks, socks_reachability_line};
 
 use std::path::PathBuf;
 
