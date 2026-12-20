@@ -34,7 +34,8 @@ threats are:
 | DNS rebinding | Quad9 answers that are not public addresses are refused. A DoH failure with system fallback on is held to the same filter. A mixed answer (one public address and one private) is not cached. `doh_mode = system` is the opt-in OS resolver and may return LAN addresses; those answers are not cached |
 | DNS cache | In memory only. Key is the DoH URL plus the ASCII name. Smallest address TTL, capped at five minutes. TTL zero is not stored. Not written to disk. Dropped on wipe, shred, profile switch, and a DNS plan change. Tor and I2P never read it. Not partitioned by container: the HTTP agent resolves without a container id, and an entry is a public address, not a cookie or a document. A local timing difference between containers is the remaining limit |
 | User-assisted code exec | Downloads `0600`, never executed; no extension runtime |
-| Tor leak | SOCKS only. Empty/dead SOCKS refuses. No clearnet fallback |
+| Tor leak | SOCKS only. Empty/dead SOCKS refuses. No clearnet fallback. Already-open Tor tabs stop when SOCKS drops, and when `tor.require_bridges` is on and Tor no longer reports bridges Active. The SOCKS probe is a loopback TCP connect: no name, no DNS |
+| I2P leak | SOCKS only. Empty/dead SOCKS refuses. No clearnet fallback. Already-open I2P tabs stop when the router SOCKS is unreachable. Same loopback probe as Tor |
 | Supply-chain crates | Minimal deps, no upload/telemetry SDKs |
 | Local shoulder-surfing | Private windows; wipe / shred this profile; panic chord and `frihart --wipe` shred without a prompt; `--deadman DAYS` shreds on the first start after DAYS unused |
 

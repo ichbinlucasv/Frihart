@@ -9,8 +9,9 @@ LibreWolf's stance is the ethic. Frihart's job is to make that ethic
 
 | Situation | What happens |
 | --- | --- |
-| Tor tab, no SOCKS / dead daemon | Error. No clearnet. |
-| I2P tab, no SOCKS / dead daemon | Error. No clearnet. |
+| Tor tab, no SOCKS / dead daemon | Error. No clearnet. Already-open Tor tabs stop. |
+| Tor tab, `tor.require_bridges` on, bridges not Active | Held. Already-open Tor tabs stop. No clearnet. |
+| I2P tab, no SOCKS / dead daemon | Error. No clearnet. Already-open I2P tabs stop. |
 | HTTP while HTTPS-only | Interstitial. No fetch. |
 | Download | Written `0600`. Never `+x`. Never executed. |
 | Password field | Not stored. External manager only. |
@@ -111,7 +112,10 @@ Until then, crate seams are written as if IPC already existed.
 
 - Phone home to refresh a blocklist.
 - Send clearnet DNS to the system resolver unless the user opted in.
-  Quad9 DoH is the default. Tor and I2P never use local DNS.
+  Quad9 DoH is the default. Tor and I2P never use local DNS. A SOCKS
+  reachability probe is a loopback TCP connect to the configured port.
+  It refuses a name and a non-loopback address, and it does not send a
+  destination host.
 - Ship DRM or any closed module.
 - Hide prefs that weaken protection. Document them instead.
 - Impersonate Chrome's fingerprint to "blend in."

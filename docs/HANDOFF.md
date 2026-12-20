@@ -85,7 +85,7 @@ Refuse-only. Pref flip is not a grant. `javascript:` refused.
 
 ## Plan (do these, in this order)
 
-1. **Bridges (OPSEC).** `about:bridges` + `tor.require_bridges` + `allow_tor_fetch` are in. Next OPSEC slice: ControlPort bridge-status query so require=on can pass when Tor reports Active.
+1. **Bridges (OPSEC).** `about:bridges` + `tor.require_bridges` + `allow_tor_fetch` + ControlPort query are in. Already-open Tor tabs stop when required bridges drop or Tor SOCKS is down. I2P tabs stop when the router SOCKS is unreachable. The SOCKS check is a loopback TCP connect: no handshake, no name, no DNS.
 2. **This / next session — D.** The named queue is empty. Pick one more
    static document (not Wikipedia / GitHub / mail) and claim it from live
    HTML. Forty-two public claims; CSS leftovers done. **openssl.org**
@@ -149,8 +149,14 @@ X25519), RFC 5869 HTML (HKDF), openbsd.org, openssh.com
 
 ## Next session — start here
 
-**Own engine: one more static document.** The partitioned HTTP cache is
-in: memory only, keyed by circuit + container + first party + URL, no
+**Own engine: one more static document.** Hidden-circuit hold is in
+(2026-12-20): already-open Tor tabs stop when `tor.require_bridges` is
+on and Tor no longer reports bridges Active, or when Tor SOCKS is
+unreachable; already-open I2P tabs stop when I2P SOCKS is unreachable.
+The probe is a loopback TCP connect to the SOCKS port. It does not
+speak SOCKS, does not send a destination name, and does not use DNS.
+A held tab keeps its URL; reload retries after the circuit is back.
+`.onion` and `.i2p` still open only on Tor/I2P tabs. The partitioned HTTP cache is in: memory only, keyed by circuit + container + first party + URL, no
 `Cookie` / `Set-Cookie` / `Authorization`, cleared on wipe and profile
 switch. HTTP/2 for HTTPS is in (2026-12-13): the peer must select `h2`,
 `h2c` is refused, push and early data and session tickets are off, and
