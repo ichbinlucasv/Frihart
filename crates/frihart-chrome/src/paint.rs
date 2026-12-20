@@ -104,7 +104,14 @@ pub fn paint(
         );
         paint_letterbox_outline(fb, text, &m, content);
     }
-    paint_fail_closed_card(fb, text, &m, browser.active_tab().circuit, content);
+    paint_fail_closed_card(
+        fb,
+        text,
+        &m,
+        browser.active_tab().circuit,
+        content,
+        browser.hidden_circuit_hold_note().is_some(),
+    );
     // Chrome after content: page overflow can never paint over the tab strip / toolbar.
     paint_tabs(fb, text, browser, &m, w, tab_h, &mut hits);
     paint_toolbar(
@@ -1215,8 +1222,22 @@ fn paint_status(
         label = format!("{}  ·  {label}", c.name);
     }
     match browser.active_tab().circuit {
-        Circuit::Tor => label = format!("Tor · fail-closed · DNS inside Tor  ·  {label}"),
-        Circuit::I2p => label = format!("I2P · fail-closed · no clearnet  ·  {label}"),
+        Circuit::Tor => {
+            let hold = if browser.hidden_circuit_hold_note().is_some() {
+                " · held"
+            } else {
+                ""
+            };
+            label = format!("Tor · fail-closed · DNS inside Tor{hold}  ·  {label}");
+        }
+        Circuit::I2p => {
+            let hold = if browser.hidden_circuit_hold_note().is_some() {
+                " · held"
+            } else {
+                ""
+            };
+            label = format!("I2P · fail-closed · no clearnet{hold}  ·  {label}");
+        }
         Circuit::Private => label = format!("{}  ·  {label}", Circuit::Private.label()),
         Circuit::Direct => {}
     }
@@ -1697,6 +1718,7 @@ fn paint_fail_closed_card(
     m: &Metrics,
     circuit: Circuit,
     content: Rect,
+    held: bool,
 ) {
     let (net, col, dns) = match circuit {
         Circuit::Tor => ("Tor", NET_TOR, "DNS inside Tor."),
@@ -1735,7 +1757,11 @@ fn paint_fail_closed_card(
     label(
         fb,
         text,
-        &format!("If {net} drops, this tab stops. No clearnet fallback. {dns}"),
+        &if held {
+            format!("{net} dropped. This tab stopped. No clearnet fallback. {dns}")
+        } else {
+            format!("If {net} drops, this tab stops. No clearnet fallback. {dns}")
+        },
         r.x + m.s(12.0),
         r.y + m.s(32.0),
         w - m.s(24.0),

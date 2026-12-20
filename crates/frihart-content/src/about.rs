@@ -2016,7 +2016,7 @@ fn bridges_page(url: &Url, prefs: &Prefs) -> Document {
             toggle(
                 PrefToggle::RequireBridges,
                 "Require bridges for Tor tabs",
-                "Off by default. When on, Tor tabs stay closed until Tor reports bridges active. No clearnet fallback.",
+                "Off by default. When on, Tor tabs stay closed until Tor reports bridges active. If bridges drop, already-open Tor tabs stop. No clearnet fallback.",
                 prefs.tor.require_bridges,
             ),
             Block::KeyValue {
@@ -2083,6 +2083,13 @@ fn tor(url: &Url, prefs: &Prefs) -> Document {
                 value: format!("{}:{}", prefs.tor.socks_host, prefs.tor.socks_port),
             },
             Block::KeyValue {
+                key: "SOCKS reachable".into(),
+                value: frihart_net::socks_reachability_line(
+                    &prefs.tor.socks_host,
+                    prefs.tor.socks_port,
+                ),
+            },
+            Block::KeyValue {
                 key: "tor binary".into(),
                 value: binary,
             },
@@ -2096,7 +2103,7 @@ fn tor(url: &Url, prefs: &Prefs) -> Document {
             },
             Block::Note(
                 "Tor tabs dial only this SOCKS port. If the daemon is down, the \
-                 tab fails. There is no clearnet fallback."
+                 tab fails and already-open Tor tabs stop. There is no clearnet fallback."
                     .into(),
             ),
         ],
@@ -2131,6 +2138,13 @@ fn i2p(url: &Url, prefs: &Prefs) -> Document {
                 value: format!("{}:{}", prefs.i2p.socks_host, prefs.i2p.socks_port),
             },
             Block::KeyValue {
+                key: "SOCKS reachable".into(),
+                value: frihart_net::socks_reachability_line(
+                    &prefs.i2p.socks_host,
+                    prefs.i2p.socks_port,
+                ),
+            },
+            Block::KeyValue {
                 key: "i2p binary".into(),
                 value: binary,
             },
@@ -2144,7 +2158,7 @@ fn i2p(url: &Url, prefs: &Prefs) -> Document {
             },
             Block::Note(
                 "I2P tabs dial only this SOCKS port. If the daemon is down, the \
-                 tab fails. There is no clearnet fallback."
+                 tab fails and already-open I2P tabs stop. There is no clearnet fallback."
                     .into(),
             ),
             Block::Link {

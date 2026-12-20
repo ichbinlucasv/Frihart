@@ -141,6 +141,14 @@ pub struct Browser {
     workers: crate::worker::WorkerPool,
     /// Cached read-only ControlPort bridge check for `tor.require_bridges`.
     bridge_gate: frihart_net::tor_control::BridgeGate,
+    /// Cached loopback SOCKS probe for Tor tabs.
+    tor_socks: frihart_net::SocksGate,
+    /// Cached loopback SOCKS probe for I2P tabs.
+    i2p_socks: frihart_net::SocksGate,
+    /// Already-open Tor tabs are held because bridges or SOCKS dropped.
+    tor_held: bool,
+    /// Already-open I2P tabs are held because the router SOCKS dropped.
+    i2p_held: bool,
 }
 
 impl Browser {
@@ -200,6 +208,10 @@ impl Browser {
             supervisor: Supervisor::default(),
             workers: crate::worker::WorkerPool::default(),
             bridge_gate: frihart_net::tor_control::BridgeGate::new(),
+            tor_socks: frihart_net::SocksGate::new(),
+            i2p_socks: frihart_net::SocksGate::new(),
+            tor_held: false,
+            i2p_held: false,
         }
     }
 
@@ -789,6 +801,137 @@ impl Browser {
         self.status.clear();
     }
 
+    /// True when a Tor or I2P tab is open, so the chrome should keep polling.
+    pub fn wants_hidden_circuit_poll(&self) -> bool {
+        self.tabs
+            .iter()
+            .any(|tab| matches!(tab.circuit, Circuit::Tor | Circuit::I2p))
+    }
+
+    /// Recheck Tor bridges / SOCKS and I2P SOCKS. Holds already-open
+    /// hidden-network tabs when the circuit drops. Returns true if a tab
+    /// document changed.
+    pub fn poll_hidden_circuits(&mut self) -> bool {
+        let mut changed = false;
+        if self.tabs.iter().any(|tab| tab.circuit == Circuit::Tor) {
+            let tor = self.profile.prefs().tor.clone();
+            let socks_ok = self
+                .tor_socks
+                .check(&tor.socks_host, tor.socks_port)
+                .is_ok();
+            let bridges_ok = self
+                .bridge_gate
+                .check(tor.require_bridges, &tor.socks_host, tor.control_port)
+                .is_ok();
+            let hold = !socks_ok || !bridges_ok;
+            if hold != self.tor_held {
+                self.tor_held = hold;
+                changed = true;
+            }
+            if hold {
+                let (title, subtitle, detail) = if !bridges_ok && tor.require_bridges {
+                    (
+                        "Bridges lost",
+                        "Tor no longer reports bridges active.",
+                        "tor.require_bridges is on. This Tor tab stopped. No clearnet fallback. Reload once Tor reports bridges active again.",
+                    )
+                } else {
+                    (
+                        "Tor down",
+                        "Tor SOCKS is not reachable.",
+                        "This Tor tab stopped. No clearnet fallback. Start the system tor daemon, then reload.",
+                    )
+                };
+                changed |= self.hold_circuit_tabs(Circuit::Tor, title, subtitle, detail);
+            }
+        } else if self.tor_held {
+            self.tor_held = false;
+        }
+
+        if self.tabs.iter().any(|tab| tab.circuit == Circuit::I2p) {
+            let i2p = self.profile.prefs().i2p.clone();
+            let hold = self
+                .i2p_socks
+                .check(&i2p.socks_host, i2p.socks_port)
+                .is_err();
+            if hold != self.i2p_held {
+                self.i2p_held = hold;
+                changed = true;
+            }
+            if hold {
+                changed |= self.hold_circuit_tabs(
+                    Circuit::I2p,
+                    "I2P down",
+                    "I2P SOCKS is not reachable.",
+                    "This I2P tab stopped. No clearnet fallback. Start the system i2pd or I2P daemon, then reload.",
+                );
+            }
+        } else if self.i2p_held {
+            self.i2p_held = false;
+        }
+        changed
+    }
+
+    /// Status-bar note when the active hidden-network tab is held.
+    pub fn hidden_circuit_hold_note(&self) -> Option<&'static str> {
+        match self.active_tab().circuit {
+            Circuit::Tor if self.tor_held => Some("held"),
+            Circuit::I2p if self.i2p_held => Some("held"),
+            _ => None,
+        }
+    }
+
+    fn hold_circuit_tabs(
+        &mut self,
+        circuit: Circuit,
+        title: &str,
+        subtitle: &str,
+        detail: &str,
+    ) -> bool {
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            if tab.circuit != circuit {
+                continue;
+            }
+            if tab.url().scheme() == "about" {
+                continue;
+            }
+            if tab.document.title() == title {
+                continue;
+            }
+            let url = tab.url();
+            let help = if circuit == Circuit::Tor {
+                "about:bridges"
+            } else {
+                "about:i2p"
+            };
+            tab.document = Document::internal(InternalPage {
+                title: title.into(),
+                url: url.clone(),
+                blocks: vec![
+                    Block::Hero {
+                        title: title.into(),
+                        subtitle: subtitle.into(),
+                    },
+                    Block::Paragraph(detail.into()),
+                    Block::Link {
+                        label: help.into(),
+                        href: help.into(),
+                    },
+                ],
+            });
+            tab.session.update_title(title);
+            tab.frame = None;
+            tab.sandboxed = false;
+            changed = true;
+        }
+        if changed && self.active_tab().circuit == circuit {
+            self.status = title.to_ascii_lowercase();
+            self.prepare_frame(self.active_tab().frame_w.max(960.0));
+        }
+        changed
+    }
+
     fn open_url(&mut self, url: &Url) -> Document {
         let cleaned = if url.scheme() == "https" || url.scheme() == "http" {
             frihart_net::strip_tracking(url)
@@ -828,12 +971,52 @@ impl Browser {
                         ],
                     });
                 }
+                if let Err(why) = self.tor_socks.check(&tor.socks_host, tor.socks_port) {
+                    return Document::internal(InternalPage {
+                        title: "Tor down".into(),
+                        url: target.clone(),
+                        blocks: vec![
+                            Block::Hero {
+                                title: "Tor tab held".into(),
+                                subtitle: why.message().into(),
+                            },
+                            Block::Paragraph(format!(
+                                "The Tor SOCKS port ({}:{}) is not reachable. Frihart will not fetch, and it will not fall back to clearnet. Start the system tor daemon, then reload.",
+                                tor.socks_host, tor.socks_port
+                            )),
+                            Block::Link {
+                                label: "about:tor".into(),
+                                href: "about:tor".into(),
+                            },
+                        ],
+                    });
+                }
                 FetchMode::Tor {
                     socks: format!("{}:{}", tor.socks_host, tor.socks_port),
                 }
             }
             Circuit::I2p => {
                 let i2p = &self.profile.prefs().i2p;
+                if let Err(why) = self.i2p_socks.check(&i2p.socks_host, i2p.socks_port) {
+                    return Document::internal(InternalPage {
+                        title: "I2P down".into(),
+                        url: target.clone(),
+                        blocks: vec![
+                            Block::Hero {
+                                title: "I2P tab held".into(),
+                                subtitle: why.message().into(),
+                            },
+                            Block::Paragraph(format!(
+                                "The I2P SOCKS port ({}:{}) is not reachable. Frihart will not fetch, and it will not fall back to clearnet. Start the system i2pd or I2P daemon, then reload.",
+                                i2p.socks_host, i2p.socks_port
+                            )),
+                            Block::Link {
+                                label: "about:i2p".into(),
+                                href: "about:i2p".into(),
+                            },
+                        ],
+                    });
+                }
                 FetchMode::I2p {
                     socks: format!("{}:{}", i2p.socks_host, i2p.socks_port),
                 }
@@ -1279,5 +1462,128 @@ mod m5_tests {
         b.new_tor_tab();
         b.navigate(url("about:home"));
         assert_eq!(b.active_tab().mode, TabMode::Reader);
+    }
+}
+
+#[cfg(test)]
+mod hidden_circuit_tests {
+    use super::*;
+    use frihart_content::Document;
+
+    fn browser() -> Browser {
+        let profile = Profile::ephemeral().expect("ephemeral profile");
+        Browser::new(profile, Some("about:home".into()), false, false)
+    }
+
+    fn plant_network_document(b: &mut Browser, url: &str) {
+        let url = Url::parse(url).unwrap();
+        let tab = b.active_tab_mut();
+        tab.session = SessionHistory::new(url.clone(), "planted");
+        tab.document = Document::unavailable(url, "planted");
+        tab.frame = None;
+    }
+
+    #[test]
+    fn about_pages_on_tor_tabs_are_not_held() {
+        let mut b = browser();
+        b.new_tor_tab();
+        b.navigate(Url::parse("about:bridges").unwrap());
+        b.profile.prefs_mut().tor.require_bridges = true;
+        b.profile.prefs_mut().tor.control_port = 1;
+        b.profile.prefs_mut().tor.socks_port = 1;
+        let _ = b.poll_hidden_circuits();
+        assert_eq!(b.active_tab().url().scheme(), "about");
+        assert_ne!(b.active_tab().document.title(), "Bridges lost");
+        assert_ne!(b.active_tab().document.title(), "Tor down");
+    }
+
+    #[test]
+    fn tor_tab_holds_when_socks_drops() {
+        let mut b = browser();
+        b.new_tor_tab();
+        plant_network_document(&mut b, "https://example.com/");
+        b.profile.prefs_mut().tor.socks_port = 1;
+        b.tor_socks.invalidate();
+        assert!(b.poll_hidden_circuits());
+        assert_eq!(b.active_tab().document.title(), "Tor down");
+        assert_eq!(b.active_tab().url().as_str(), "https://example.com/");
+        assert!(b.tor_held);
+        assert_eq!(b.hidden_circuit_hold_note(), Some("held"));
+    }
+
+    #[test]
+    fn tor_tab_holds_when_required_bridges_are_gone() {
+        let mut b = browser();
+        b.new_tor_tab();
+        plant_network_document(&mut b, "https://example.com/");
+        // SOCKS probe would fail on a closed port and report Tor down
+        // first. Point SOCKS at a listener so the bridge check is the
+        // one that holds the tab.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socks_port = listener.local_addr().unwrap().port();
+        b.profile.prefs_mut().tor.socks_port = socks_port;
+        b.profile.prefs_mut().tor.require_bridges = true;
+        b.profile.prefs_mut().tor.control_port = 1;
+        b.tor_socks.invalidate();
+        b.bridge_gate.invalidate();
+        assert!(b.poll_hidden_circuits());
+        assert_eq!(b.active_tab().document.title(), "Bridges lost");
+        drop(listener);
+    }
+
+    #[test]
+    fn i2p_tab_holds_when_router_socks_drops() {
+        let mut b = browser();
+        b.new_i2p_tab();
+        plant_network_document(&mut b, "https://example.i2p/");
+        b.profile.prefs_mut().i2p.socks_port = 1;
+        b.i2p_socks.invalidate();
+        assert!(b.poll_hidden_circuits());
+        assert_eq!(b.active_tab().document.title(), "I2P down");
+        assert_eq!(b.active_tab().url().host_str(), Some("example.i2p"));
+        assert!(b.i2p_held);
+    }
+
+    #[test]
+    fn i2p_navigate_refuses_when_socks_is_down() {
+        let mut b = browser();
+        b.new_i2p_tab();
+        b.profile.prefs_mut().i2p.socks_port = 1;
+        b.i2p_socks.invalidate();
+        b.navigate(Url::parse("https://example.i2p/").unwrap());
+        assert_eq!(b.active_tab().document.title(), "I2P down");
+    }
+
+    #[test]
+    fn clearnet_tabs_are_not_held_by_hidden_circuit_poll() {
+        let mut b = browser();
+        plant_network_document(&mut b, "https://example.com/");
+        b.profile.prefs_mut().tor.socks_port = 1;
+        b.profile.prefs_mut().i2p.socks_port = 1;
+        assert!(!b.wants_hidden_circuit_poll());
+        assert!(!b.poll_hidden_circuits());
+        assert_eq!(b.active_tab().document.title(), "Unavailable");
+    }
+
+    #[test]
+    fn onion_and_i2p_names_stay_off_clearnet_tabs() {
+        let mut b = browser();
+        b.navigate(Url::parse("https://example.onion/").unwrap());
+        let title = b.active_tab().document.title().to_string();
+        let text = b.active_tab().document.searchable_text();
+        assert!(
+            title.to_ascii_lowercase().contains("wrong")
+                || text.to_ascii_lowercase().contains("onion")
+                || text.to_ascii_lowercase().contains("tor"),
+            "clearnet must not open .onion: title={title} text={text}"
+        );
+        b.navigate(Url::parse("https://example.i2p/").unwrap());
+        let title = b.active_tab().document.title().to_string();
+        let text = b.active_tab().document.searchable_text();
+        assert!(
+            title.to_ascii_lowercase().contains("wrong")
+                || text.to_ascii_lowercase().contains("i2p"),
+            "clearnet must not open .i2p: title={title} text={text}"
+        );
     }
 }

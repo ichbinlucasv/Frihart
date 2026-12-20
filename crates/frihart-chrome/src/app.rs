@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -117,6 +118,7 @@ impl Handler {
         if self.browser.profile.prefs().privacy.letterboxing {
             content_w = frihart_privacy::letterbox_size(content_w, 800).0;
         }
+        let _ = self.browser.poll_hidden_circuits();
         self.browser.prepare_frame(content_w as f32);
         self.hits = paint(&mut fb, &mut self.text, &self.browser, scale);
         if buffer.len() == fb.pixels.len() {
@@ -477,6 +479,19 @@ impl ApplicationHandler for Handler {
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
             _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.browser.wants_hidden_circuit_poll() {
+            if self.browser.poll_hidden_circuits() {
+                self.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_secs(10),
+            ));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 }
