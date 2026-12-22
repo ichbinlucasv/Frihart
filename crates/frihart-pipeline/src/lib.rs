@@ -1623,4 +1623,24 @@ line2</pre>"#;
         let wide = layout_html_ex(html, "https://www.openssl.org/", 5120.0, 1440.0);
         assert_eq!(wide.title, f.title);
     }
+
+    #[test]
+    fn libreboot_org_is_readable() {
+        let html = include_str!("../testdata/libreboot.org.html");
+        let f = layout_html_ex(html, "", 1000.0, 800.0);
+        assert!(f.title.contains("Libreboot"));
+        let blob: String = f.boxes.iter().map(|b| b.text.as_str()).collect();
+        assert!(blob.contains("Free and Open Source BIOS/UEFI boot firmware"));
+        assert!(blob.contains("coreboot distribution"));
+        assert!(blob.contains("Why use Libreboot?"));
+        assert!(blob.contains("Libreboot is not a fork of coreboot"));
+        assert!(blob.contains("Libreboot 26.11") || blob.contains("26.11"));
+        assert!(f.boxes.iter().any(|b| {
+            b.href.as_deref().is_some_and(|h| {
+                h.contains("/faq.html") || h.contains("/download.html") || h.contains("/docs/")
+            })
+        }));
+        let wide = layout_html_ex(html, "", 5120.0, 1440.0);
+        assert_eq!(wide.title, f.title);
+    }
 }

@@ -58,7 +58,7 @@ or link + extra title) is one hit. `svg`/`path`/`canvas` skipped.
 **webarch**, **RFC 9110**, **WCAG 2.2**, **RFC 8446**, **RFC 5280**,
 **RFC 8032** (Ed25519), **RFC 7748** (Curve25519 / X25519),
 **RFC 5869** (HKDF), **openbsd.org**, **openssh.com**
-(→ openssh.org), **libressl.org**, **openbsdfoundation.org**, **openbgpd.org**, **opensmtpd.org**, **openntpd.org**, **openiked.org**, **bearssl.org**, **wireguard.com**, **gnupg.org**, **noiseprotocol.org**, **curl.se**, **signal.org**, **c2sp.org/age**, **torproject.org**, **i2pd.website**, **mullvad.net**, **privacyguides.org**, **sequoia-pgp.org**, **grapheneos.org**, **openssl.org**. Settings is
+(→ openssh.org), **libressl.org**, **openbsdfoundation.org**, **openbgpd.org**, **opensmtpd.org**, **openntpd.org**, **openiked.org**, **bearssl.org**, **wireguard.com**, **gnupg.org**, **noiseprotocol.org**, **curl.se**, **signal.org**, **c2sp.org/age**, **torproject.org**, **i2pd.website**, **mullvad.net**, **privacyguides.org**, **sequoia-pgp.org**, **grapheneos.org**, **openssl.org**, **libreboot.org**. Settings is
 the LibreWolf-stance page (native prefs, black/yellow). CSS
 `font-family` is engine slots only; `list-style` / `white-space` are in.
 Letterboxing paint exists (pref off).
@@ -88,7 +88,9 @@ Refuse-only. Pref flip is not a grant. `javascript:` refused.
 1. **Bridges (OPSEC).** `about:bridges` + `tor.require_bridges` + `allow_tor_fetch` + ControlPort query are in. Already-open Tor tabs stop when required bridges drop or Tor SOCKS is down. I2P tabs stop when the router SOCKS is unreachable. The SOCKS check is a loopback TCP connect: no handshake, no name, no DNS.
 2. **This / next session — D.** The named queue is empty. Pick one more
    static document (not Wikipedia / GitHub / mail) and claim it from live
-   HTML. Forty-two public claims; CSS leftovers done. **openssl.org**
+   HTML. Forty-three public claims; CSS leftovers done. **libreboot.org**
+   claimed 2026-12-22 (www 301 → apex; free BIOS/UEFI boot firmware).
+   **openssl.org**
    claimed 2026-11-18 (apex and www same bytes; security and privacy tools).
    **grapheneos.org**
    claimed 2026-10-29 (www 301 → apex; private and secure mobile OS).
@@ -145,7 +147,7 @@ w3.org/TR index, webarch, RFC 9110 HTML, WCAG 2.2, RFC 8446 HTML,
 RFC 5280 HTML, RFC 8032 HTML (Ed25519), RFC 7748 HTML (Curve25519 /
 X25519), RFC 5869 HTML (HKDF), openbsd.org, openssh.com
 (→ openssh.org), libressl.org, openbsdfoundation.org, openbgpd.org, opensmtpd.org, openntpd.org, openiked.org, bearssl.org, wireguard.com, gnupg.org, noiseprotocol.org, curl.se, signal.org, c2sp.org/age, torproject.org, i2pd.website, mullvad.net, privacyguides.org, tails.net, sequoia-pgp.org, RFC 8439 HTML
-(ChaCha20-Poly1305), grapheneos.org, openssl.org.
+(ChaCha20-Poly1305), grapheneos.org, openssl.org, libreboot.org.
 
 ## Next session — start here
 
@@ -173,7 +175,7 @@ it. Structural pseudo-classes are in
 `*-of-type` / `nth-last-*` forms, plus `:not` of one simple selector).
 `:hover`, `:focus`, `:active`, `:empty`, `:is` and `:where` stay out.
 Sibling combinators (`+`, `~`) are in, and `>` matches the parent only.
-Not Wikipedia / GitHub / mail. Forty-two public sites (openssl.org last Claimed).
+Not Wikipedia / GitHub / mail. Forty-three public sites (libreboot.org last Claimed).
 Servo stays the Compat engine for clearnet speed and tests. Own engine
 stays Reader, Tor, and I2P. The Servo request gate refuses `Referer`, a
 `Cookie` or `Authorization` that is not same-site with the document,
