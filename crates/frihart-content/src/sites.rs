@@ -296,6 +296,12 @@ pub fn claims() -> &'static [SiteClaim] {
             note: "title OpenSSL, security and privacy tools as a fundamental human right, Library/FAQ/About; apex and www same bytes; no script; live HTML 2026-11-18",
         },
         SiteClaim {
+            url: "https://libreboot.org/",
+            name: "libreboot.org",
+            status: ClaimStatus::Claimed,
+            note: "title Libreboot, free BIOS/UEFI boot firmware, coreboot distribution, Why use Libreboot, not a fork of coreboot; www 301 to apex; no script; live HTML 2026-12-22",
+        },
+        SiteClaim {
             url: "https://age-encryption.org/",
             name: "age-encryption.org",
             status: ClaimStatus::NeedsJs,
@@ -377,6 +383,8 @@ mod tests {
         assert!(is_claimed_url(&u("https://www.openbsd.org/")));
         assert!(is_claimed_url(&u("https://openssl.org/")));
         assert!(is_claimed_url(&u("https://www.openssl.org/source/")));
+        assert!(is_claimed_url(&u("https://libreboot.org/")));
+        assert!(is_claimed_url(&u("https://www.libreboot.org/docs/")));
         assert!(!is_claimed_url(&u("https://github.com/")));
         assert!(!is_claimed_url(&u("https://notopenbsd.org/")));
         assert!(!is_claimed_url(&u("https://example.invalid/")));
@@ -385,7 +393,7 @@ mod tests {
     #[test]
     fn list_is_honest() {
         assert!(claimed_count() >= 3);
-        assert_eq!(public_claimed(), 42);
+        assert_eq!(public_claimed(), 43);
         assert!(
             claims()
                 .iter()
@@ -598,6 +606,11 @@ mod tests {
             s.status == ClaimStatus::Claimed
                 && s.url.contains("openssl.org")
                 && s.note.contains("fundamental human right")
+        }));
+        assert!(claims().iter().any(|s| {
+            s.status == ClaimStatus::Claimed
+                && s.url.contains("libreboot.org")
+                && s.note.contains("coreboot distribution")
         }));
         assert!(claims().iter().any(|s| {
             s.status == ClaimStatus::NeedsJs

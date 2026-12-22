@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="Libreboot is a free/opensource BIOS/UEFI boot firmware distribution based on coreboot with EDK2 and U-Boot, for booting Linux/BSD.">
+  <meta name="keywords" content="libreboot, coreboot, opensource, libre, free software, bios, uefi">
+  <meta name="generator" content="pandoc">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="canonical" href="https://libreboot.org/" />
+
+<!-- anti-social media tags -->
+  <meta property="og:title" content="Libreboot – Free and Open Source BIOS/UEFI boot firmware">
+  <meta property="og:type" content="article" />
+  <meta property="og:image" content="https://av.vimuser.org/bootmenu.jpg">
+  <meta property="og:url" content="https://libreboot.org/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:description" content="Libreboot – Free and Open Source BIOS/UEFI boot firmware">
+  <meta property="og:site_name" content="Libreboot – Free and Open Source BIOS/UEFI boot firmware">
+  <meta name="twitter:image:alt" content="Libreboot – Free and Open Source BIOS/UEFI boot firmware">
+
+  <title>Libreboot – Free and Open Source BIOS/UEFI boot firmware</title>
+  <link rel="stylesheet" href="/global.css">
+  <link rel="stylesheet" href="">
+<link rel="alternate" type="application/rss+xml" title="RSS Feed" href="/feed.xml"/>
+</head>
+<body>
+<div class="page">
+<header>
+<div class="title" onclick="location.href='/';">
+<p class="title-logo">
+<a href="/"><img loading="lazy" class="title-logo" alt="Libreboot logo" src="/favicon.ico" /></a>
+</p>
+<h1 class="title">Free and Open Source BIOS/UEFI boot firmware</h1>
+</div>
+<ul>
+<li><a href="/">Home</a></li>
+<li><a href="/news/clankers.html">AI Slop Reduction Policy</a></li>
+<li><a href="https://minifree.org/">Buy Libreboot preinstalled</a></li>
+<li><a href="https://www.spi-inc.org/projects/libreboot/">Donate</a></li>
+<li><a href="/faq.html">FAQ</a></li>
+<li><a href="/download.html">Download</a></li>
+<li><a href="/git.html">Git</a></li>
+<li><a href="/docs/install/">Install</a></li>
+<li><a href="/docs/">Docs</a></li>
+<li><a href="/news/">News</a></li>
+<li><a href="/news/feed.xml">RSS</a></li>
+<li><a href="https://codeberg.org/libreboot/lbmk/issues">Bugs</a></li>
+<li><a href="/extras.html">Extras</a></li>
+<li><a href="/contact.html">Contact</a></li>
+</ul>
+<hr/>
+</header>
+<nav id="TOC">
+<h2>Navigate this page:</h2>
+<ul>
+<li><a href="#overview-of-libreboot-design">Overview of Libreboot design</a></li>
+<li><a href="#why-use-libreboot">Why use Libreboot?</a></li>
+<li><a href="#libreboot-is-not-a-fork-of-coreboot">Libreboot is not a fork of coreboot</a>
+<ul>
+<li><a href="#how-to-help">How to help</a></li>
+<li><a href="#translations-needed-for-libreboot.org">Translations needed, for libreboot.org</a></li>
+</ul></li>
+</ul>
+</nav>
+<div class="pagetext">
+<p><a href="./">English</a> | <a href="index.de.html">Deutsch</a> | <a href="index.es.html">Español</a> | <a href="index.fr.html">Français</a> | <a href="index.it.html">Italiano</a> | <a href="index.ru.html">русский</a> | <a href="index.tr.html">Türkçe</a> | <a href="index.uk.html">українська</a> | <a href="index.zh-cn.html">简体中文</a></p>
+<p><em>Libreboot</em> is a <em><a href="docs/maintain">coreboot distribution</a></em> (coreboot distro), in the same way that Debian is a <em>Linux distribution</em>. Libreboot provides <a href="https://writefreesoftware.org/">free, open source</a> (<em>libre</em>) boot firmware based on coreboot, replacing proprietary BIOS/UEFI firmware on <a href="docs/install/#which-systems-are-supported-by-libreboot">specific Intel/AMD x86 and ARM based motherboards</a>, including laptop and desktop computers. It initialises the hardware (e.g. memory controller, CPU, peripherals) and starts a bootloader for your operating system (OS). It will boot nearly all modern UEFI-compliant operating systems. Help is available via <code>#libreboot</code> on <a href="https://libera.chat/">Libera</a> IRC.</p>
+<p><img loading="lazy" tabindex=1 class="r" alt="ThinkPad T480 running Libreboot" title="ThinkPad T480" src="https://av.libreboot.org/uefi/uefi_splash.jpg" /><span class="f"><img loading="lazy" alt="ThinkPad T480 running Libreboot" src="https://av.libreboot.org/uefi/uefi_splash.jpg" /></span></p>
+<p>On <a href="news/spi.html">8 September 2025</a>, Libreboot became an official <a href="https://www.spi-inc.org/projects/libreboot/">Associated Project</a> at SPI (<a href="https://www.spi-inc.org/">Software in the Public Interest</a>).</p>
+<p>Libreboot provides <a href="docs/install/edk2.html">EDK2 UEFI</a> and SeaBIOS payloads on x86/x86_64 Intel/AMD motherboards, and a <a href="docs/uboot/">U-Boot UEFI payload</a> <em>for coreboot</em> on ARM64(Aarch64) motherboards.</p>
+<p><strong>NEW RELEASE: The latest release is Libreboot 26.11, released on 12 November 2026. See: <a href="news/libreboot2611.html">Libreboot 26.11 release announcement</a>.</strong></p>
+<p>You can also <a href="https://minifree.org/">buy Libreboot preinstalled</a> from Minifree Ltd, on select hardware, as well as send your compatible hardware for <a href="https://minifree.org/product/installation-service/">Libreboot preinstallation</a>. The founder and lead developer of Libreboot, Leah Rowe, also owns and operates Minifree; sales provide funding for Libreboot.</p>
+<p><em>We</em> believe the freedom to <a href="https://writefreesoftware.org/">study, share, modify and use software</a>, without any restriction, is one of the fundamental human rights that everyone must have. In this context, <em>software freedom</em> matters. Your freedom matters. Education matters. <a href="https://en.wikipedia.org/wiki/Right_to_repair">Right to repair</a> matters; Libreboot lets you continue to use your hardware, with continued firmware updates. All of this is <em>why</em> Libreboot exists.</p>
+<div class="h"><h2 id="overview-of-libreboot-design">Overview of Libreboot design</h2><a aria-hidden="true" href="#overview-of-libreboot-design">[link]</a></div>
+<p><img loading="lazy" tabindex=1 class="l" alt="HP EliteBook 2560p and Folio 9470m running Libreboot" src="https://av.libreboot.org/uefi/uefi_frontpage.jpg" /><span class="f"><img loading="lazy" src="https://av.libreboot.org/uefi/uefi_frontpage.jpg" /></span></p>
+<p>Libreboot provides <a href="https://coreboot.org/">coreboot</a> for <a href="https://doc.coreboot.org/getting_started/architecture.html">machine initialisation</a>, which then jumps to a <a href="https://doc.coreboot.org/payloads.html">payload</a> in the boot flash; coreboot works with many payloads, which boot your operating system e.g. Linux/BSD.</p>
+<p>Libreboot makes coreboot easy to use for non-technical users, by providing a <a href="docs/maintain/">fully automated build system</a>, <a href="docs/build/">automated build process</a> and <a href="docs/install/">user-friendly installation instructions</a>, in addition to regular <a href="download.html">binary releases</a> that provide pre-compiled ROM images for installation on supported hardware. Without automation such as that provided by Libreboot, coreboot would be inaccessible for most users; you can also still <a href="docs/maintain/">reconfigure</a> Libreboot however you wish.</p>
+<div class="h"><h2 id="why-use-libreboot">Why use Libreboot?</h2><a aria-hidden="true" href="#why-use-libreboot">[link]</a></div>
+<p><img loading="lazy" tabindex=1 class="r" alt="Various Lenovo ThinkPads running Libreboot" style="max-width:25%;" src="https://av.libreboot.org/uefi/uefi_bootmenu.jpg" /><span class="f"><img loading="lazy" src="https://av.libreboot.org/uefi/uefi_bootmenu.jpg" /></span></p>
+<p>If you’re already inclined towards free software, maybe already a coreboot user, Libreboot makes it easier to either get started or otherwise maintain coreboot on your machine, via build automation. It provides regular tested releases, pre-assembled, often with certain patches on top of coreboot (and other code) to ensure stability. By comparison, coreboot uses a rolling-release model, with a snapshot of the codebase every few months; it is very much developer-oriented, whereas Libreboot is specifically crafted for end users. In other words, the purpose of Libreboot is to <em>Just Work</em>. Direct configuration and installation of coreboot is also possible, but Libreboot makes it <em>much</em> easier.</p>
+<p>Libreboot gives you <a href="https://writefreesoftware.org/">Free Software</a> that you otherwise can’t get with most other boot firmware, plus faster boot speeds and better security. It’s extremely powerful and <a href="docs/maintain/">configurable</a> for many use cases. If you’re unhappy with the restrictions (not to mention, security issues) imposed on you by proprietary BIOS vendors, then Libreboot is one possible choice for you. Since it inherits coreboot, it doesn’t have any known backdoors in the code, nor does it contain legacy cruft from the 1980s. Libreboot provides a sleek, fast boot experience for Linux/BSD systems, based on coreboot which is regularly audited and improved.</p>
+<p>Libreboot is more reliable than proprietary firmware. Many people use proprietary (non-libre) boot firmware, even if they use <a href="https://www.openbsd.org/">a libre OS</a>. Proprietary firmware often <a href="faq.html#intel">contains</a> <a href="faq.html#amd">backdoors</a>, and can be buggy. The Libreboot project was founded in December 2013, with the express purpose of making coreboot firmware accessible for non-technical users.</p>
+<p>Libreboot is a <em>free software</em> project, with a focus on helping users escape proprietary boot firmware; we ourselves want to live in a world where all software is <a href="https://writefreesoftware.org/">free</a>, and so, Libreboot is an effort to help get closer to that world. Unlike the big vendors, we don’t try to stifle you in any way, nor do we see you as a security threat; we regard the ability to use, study, modify and redistribute software freely to be a human right that everyone must have. Extended to computers, these are products that you purchased, and so you should have the freedom to change them in any way you like. When you see Intel talk about their <em>Boot Guard</em> (which prevents coreboot by only letting firmware signed by them be executed) or other vendors imposing similar restrictions, and you hear them talk about “security”, they are only talking about <em>their</em> security, not yours. In the Libreboot project, it is reversed; we see Intel Boot Guard and similar such technologies as an attack on your freedom over your own property (your computer), and so, we make it our mission to help you <a href="docs/install/deguard.html">wrest</a> <a href="https://trmm.net/TOCTOU/">back</a> such control.</p>
+<div class="h"><h2 id="libreboot-is-not-a-fork-of-coreboot">Libreboot is not a fork of coreboot</h2><a aria-hidden="true" href="#libreboot-is-not-a-fork-of-coreboot">[link]</a></div>
+<p>In fact, Libreboot tries to stay as close to <em>stock</em> coreboot as possible, for each board, but with many different types of configuration provided automatically by the Libreboot build system.</p>
+<p>In the same way that <em>Alpine Linux</em> is a <em>Linux distribution</em>, Libreboot is a <em>coreboot distribution</em>. If you want to build a ROM image from scratch, you otherwise have to perform expert-level configuration of coreboot, EDK2 and whatever other software you need, to prepare the ROM image. With <em>Libreboot</em>, you can literally download from Git or a source archive, and run a simple script, and it will build entire ROM images. An automated build system, named <code>lbmk</code> (Libreboot MaKe), builds these ROM images automatically, without any user input or intervention required. Configuration has already been performed in advance.</p>
+<p>If you were to build regular coreboot, without using Libreboot’s automated build system, it would require a lot more intervention and decent technical knowledge to produce a working configuration.</p>
+<p>Regular binary releases of Libreboot provide these ROM images pre-compiled, and you can simply install them, with no special knowledge or skill except the ability to follow <a href="docs/install/">simplified instructions, written for non-technical users</a>.</p>
+<div class="h"><h3 id="how-to-help">How to help</h3><a aria-hidden="true" href="#how-to-help">[link]</a></div>
+<p>The <em>single</em> biggest way you can help is to <em>add</em> new motherboards in Libreboot, by submitting a config. Anything coreboot supports can be integrated in Libreboot, with ROM images provided in releases. See:</p>
+<ul>
+<li><a href="docs/maintain/testing.html">Apply to become a board maintainer/tester</a></li>
+<li><a href="docs/maintain/porting.html">Porting guide for new motherboards</a></li>
+<li><a href="docs/maintain/">Libreboot build system documentation</a></li>
+</ul>
+<p>After that, there is build system maintenance (see above), and <em>documentation</em> which we take seriously. Documentation is critical, in any project.</p>
+<p><em>User support</em> is also critical. Stick around on IRC, and if you’re competent to help someone with their issue (or wily enough to learn with them), that is a great service to the project.</p>
+<p>You can check bugs listed on the <a href="https://codeberg.org/libreboot/lbmk/issues">bug tracker</a>.</p>
+<p>If you spot a bug and have a fix, <a href="git.html">here are instructions for how to send patches</a>, and you can also report it. Also, this entire website is written in Markdown and hosted in a <a href="https://codeberg.org/libreboot/lbwww">separate repository</a> where you can send patches.</p>
+<p>Any and all development discussion and user support are all done on the IRC channel. More information is on the <a href="contact.html">contact page</a>.</p>
+<div class="h"><h3 id="translations-needed-for-libreboot.org">Translations needed, for libreboot.org</h3><a aria-hidden="true" href="#translations-needed-for-libreboot.org">[link]</a></div>
+<p>Libreboot currently has translated Web pages in Ukrainian and French (but not for all pages, yet, on either language).</p>
+<p>If you want to help with translations, you can translate pages, update existing translations and submit your translated versions. For instructions, please read:</p>
+<p><a href="news/translations.html">How to submit translations for libreboot.org</a></p>
+<p>Even if someone is already working on translations in a given language, we can always use multiple people. The more the merrier!</p>
+<div id="footer">
+<hr />
+<ul>
+<li><a href="/news/feed.xml">RSS</a></li>
+<li><a href="/news/policy.html">Binary Blob Reduction Policy</a></li>
+<li><a href="/news/clankers.html">AI Slop Reduction Policy</a></li>
+<li><a href="/git.html">Edit this page</a></li>
+<li><a href="/template-license.html">Template</a></li>
+<li><a href="/logo-license.html">Logo</a></li>
+<li><a href="/contrib.html">Authors</a></li>
+<li>Libreboot is part of <a href="https://www.spi-inc.org/">Software in the Public Interest</a></li>
+</ul>
+<p>This page is released under license term:</p>
+<pre><code>SPDX-License-Identifier: GFDL-1.3-or-later</code></pre>
+<hr />
+</div>
+<p>Markdown file for this page: <a href="https://libreboot.org/index.md" class="uri">https://libreboot.org/index.md</a></p>
+<p><a href="/sitemap.html">Site map</a></p>
+<p>This HTML page was generated by the <a href="https://libreboot.org/docs/sitegen/">Libreboot Static Site Generator</a>.</p>
+</div>
+</div>
+</body>
+</html>
